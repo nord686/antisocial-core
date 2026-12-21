@@ -11,7 +11,7 @@ import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning } from './lib/agent.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson } from './lib/llm.mjs';
-import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug } from './lib/browser.mjs';
+import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv } from './lib/probe.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
@@ -248,6 +248,30 @@ const server = http.createServer(async (req, res) => {
         if (!config.allowGmailSend) return json(res, 200, { ok: false, error: 'gmail send disabled by config' });
         const r = await mailSend({ to: String(body.to || ''), subject: String(body.subject || ''), body: String(body.text || body.body || '') });
         return json(res, 200, r);
+      }
+      if (what === 'ig_page') {
+        const out = await withBrowser(async (browser) => {
+          const { context, page } = await newPage(browser, { site: 'instagram' });
+          const logs = [];
+          page.on('console', (m) => { if (m.type() === 'error') logs.push(m.text().slice(0, 140)); });
+          page.on('requestfailed', (r) => logs.push('FAIL ' + r.url().slice(0, 100) + ' ' + String((r.failure() && r.failure().errorText) || '').slice(0, 50)));
+          try {
+            const resp = await page.goto(String(body.url || 'https://www.instagram.com/'), { waitUntil: 'domcontentloaded', timeout: 60000 });
+            await page.waitForTimeout(8000);
+            const info = await page.evaluate(() => ({
+              url: location.href, title: document.title,
+              text: document.body ? document.body.innerText.slice(0, 700) : '',
+              htmlLen: document.documentElement.outerHTML.length,
+              bodyLen: document.body ? document.body.innerText.length : 0,
+              inputs: [...document.querySelectorAll('input')].slice(0, 12).map((i) => ({ name: i.name, type: i.type, aria: i.getAttribute('aria-label'), ph: i.placeholder })),
+              buttons: [...document.querySelectorAll('button')].slice(0, 15).map((b) => (b.innerText || b.getAttribute('aria-label') || '').trim().slice(0, 40)),
+            }));
+            return { status: resp ? resp.status() : null, ...info, logs: logs.slice(0, 12) };
+          } catch (e) {
+            return { error: String(e.message || e).slice(0, 200), logs: logs.slice(0, 10) };
+          } finally { await context.close().catch(() => {}); }
+        });
+        return json(res, 200, out);
       }
       if (what === 'probe_sites') {
         const r = await probeSites({ cookies: body.cookies !== false, sites: Array.isArray(body.sites) ? body.sites : undefined });
