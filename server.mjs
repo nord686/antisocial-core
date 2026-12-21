@@ -1,22 +1,19 @@
-// Anti Social off-device core — probe stage.
-// A tiny HTTP service whose purpose is to verify that a free Render instance
-// (0.1 CPU / 512 MB) can host Node + a headless Chromium at all, and to measure
-// real memory use under load before the autonomous loop is wired in.
+// Anti Social off-device core — autonomous remote loop + browser for Andy Moro.
 import http from 'node:http';
-import os from 'node:os';
-import { chromium } from 'playwright';
-
-const startedAt = Date.now();
+import fs from 'node:fs';
+import path from 'node:path';
+import { config, istanbulNow } from './lib/config.mjs';
+import { WS, appendText, readJson } from './lib/fsutil.mjs';
+import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
+import { gitState } from './lib/git.mjs';
+import { runTick, getLastResult, isRunning } from './lib/agent.mjs';
+import { deviceOnline, kvPut, kvGet, setHeartbeat } from './lib/workerapi.mjs';
+import { llmStatus } from './lib/llm.mjs';
+import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail } from './lib/browser.mjs';
 
 function mem() {
   const m = process.memoryUsage();
-  return {
-    rssMB: Math.round(m.rss / 1048576),
-    heapUsedMB: Math.round(m.heapUsed / 1048576),
-    externalMB: Math.round(m.external / 1048576),
-    systemFreeMB: Math.round(os.freemem() / 1048576),
-    systemTotalMB: Math.round(os.totalmem() / 1048576),
-  };
+  return { rssMB: Math.round(m.rss / 1048576), heapUsedMB: Math.round(m.heapUsed / 1048576) };
 }
 
 function json(res, code, body) {
@@ -25,71 +22,159 @@ function json(res, code, body) {
   res.end(text);
 }
 
-async function probePage(url, opts = {}) {
-  const t0 = Date.now();
-  let browser;
+function authorized(req) {
+  if (!config.coreSecret) return false;
+  const h = req.headers.authorization || '';
+  return h === `Bearer ${config.coreSecret}` || req.headers['x-core-key'] === config.coreSecret;
+}
+
+async function readBody(req, limit = 3 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error('body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function parseJsonBody(req) {
+  try { const t = await readBody(req); return t ? JSON.parse(t) : {}; } catch { return {}; }
+}
+
+let ready = false;
+async function init() {
+  try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
+  try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
   try {
-    browser = await chromium.launch({
-      headless: true,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-        '--disable-extensions',
-        '--disable-background-networking',
-        '--no-first-run',
-        '--single-process',
-        '--no-zygote',
-      ],
-    });
-    const context = await browser.newContext({
-      locale: 'tr-TR',
-      timezoneId: 'Europe/Istanbul',
-      viewport: { width: 1366, height: 900 },
-      userAgent: opts.userAgent,
-    });
-    const page = await context.newPage();
-    const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: opts.timeout || 45000 });
-    const title = await page.title();
-    const text = await page.evaluate(() => document.body ? document.body.innerText.slice(0, 300) : '');
-    return {
-      ok: true,
-      url,
-      status: resp ? resp.status() : null,
-      title,
-      textSample: text,
-      ms: Date.now() - t0,
-      mem: mem(),
-    };
-  } catch (e) {
-    return { ok: false, url, error: String(e && e.message || e).slice(0, 500), ms: Date.now() - t0, mem: mem() };
-  } finally {
-    try { if (browser) await browser.close(); } catch {}
-  }
+    const local = path.join(config.secretsDir, 'cookies');
+    fs.mkdirSync(local, { recursive: true });
+    // Restore any cookies stored in Cloudflare KV after a restart/redeploy.
+    if (config.workerUrl) {
+      for (const d of ['instagram.com', 'google.com', 'flickr.com', 'pinterest.com', 'reddit.com', 'substack.com', 'threads.com', 'behance.net']) {
+        const file = path.join(local, d + '.json');
+        if (!fs.existsSync(file)) {
+          const v = await kvGet('cookie:' + d);
+          if (v) { fs.writeFileSync(file, v, { mode: 0o600 }); console.log('restored cookies from KV:', d); }
+        }
+      }
+    }
+  } catch (e) { console.error('cookie restore error', e.message); }
+  ready = true;
 }
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   try {
     if (u.pathname === '/health') {
-      return json(res, 200, { ok: true, service: 'antisocial-core', stage: 'probe', uptimeSec: Math.round((Date.now() - startedAt) / 1000), mem: mem() });
+      return json(res, 200, {
+        ok: true,
+        service: 'antisocial-core',
+        version: '0.2.0',
+        uptimeSec: Math.round((Date.now() - config.startedAt) / 1000),
+        ready,
+        running: isRunning(),
+        nowIstanbul: istanbulNow(),
+        mem: mem(),
+      });
     }
-    if (u.pathname === '/probe') {
-      const target = u.searchParams.get('url') || 'https://example.com/';
-      const result = await probePage(target);
-      return json(res, result.ok ? 200 : 500, result);
+
+    if (u.pathname === '/tick' || u.pathname === '/admin/tick') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const body = await parseJsonBody(req);
+      const force = !!body.force || u.pathname === '/admin/tick' || u.searchParams.get('force') === '1';
+      if (u.searchParams.get('wait') === '1') {
+        const out = await runTick({ force, reason: u.pathname });
+        return json(res, 200, out);
+      }
+      if (body.sync && !isRunning()) {
+        const out = await runTick({ force, reason: u.pathname });
+        return json(res, 200, out);
+      }
+      runTick({ force, reason: u.pathname }).catch((e) => console.error('tick error', e.message));
+      return json(res, 202, { ok: true, accepted: true, force });
     }
+
+    if (u.pathname === '/status') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const state = readJson('remote/state.json', null);
+      return json(res, 200, {
+        ok: true,
+        running: isRunning(),
+        deviceOnline: await deviceOnline(),
+        lastResult: getLastResult(),
+        llm: llmStatus(),
+        state,
+        now: istanbulNow(),
+        git: await gitState.log(),
+        mem: mem(),
+      });
+    }
+
+    if (u.pathname === '/device/ping' && req.method === 'POST') {
+      if (!config.syncSecret || req.headers['x-sync-key'] !== config.syncSecret) return json(res, 403, { ok: false, error: 'forbidden' });
+      const ts = setHeartbeat(Date.now());
+      return json(res, 200, { ok: true, ts });
+    }
+
+    if (u.pathname === '/secrets/cookies' && req.method === 'POST') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const body = await parseJsonBody(req);
+      const domain = String(body.domain || '').replace(/[^a-z0-9.-]/gi, '');
+      if (!domain || !/^[a-z0-9.-]+$/i.test(domain)) return json(res, 400, { ok: false, error: 'bad domain' });
+      const raw = typeof body.data === 'string' ? body.data : JSON.stringify(body.data);
+      if (!raw || raw.length > 2 * 1024 * 1024) return json(res, 400, { ok: false, error: 'bad data' });
+      saveCookieFile(domain, raw);
+      const stored = await kvPut('cookie:' + domain, raw);
+      let count = 0;
+      try { const j = JSON.parse(raw); count = Array.isArray(j) ? j.length : (j.cookies ? j.cookies.length : 0); } catch {}
+      return json(res, 200, { ok: true, domain, cookies: count, kv: stored });
+    }
+
+    if (u.pathname === '/admin/deploy' && req.method === 'POST') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const out = await deploySite();
+      return json(res, 200, out);
+    }
+
+    if (u.pathname === '/admin/test' && req.method === 'POST') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const body = await parseJsonBody(req);
+      const what = String(body.what || '');
+      if (what === 'gmail') {
+        const r = await withBrowser((b) => scanGmail(b));
+        return json(res, 200, { ...r, text: (r.text || '').slice(0, 1500) });
+      }
+      if (what === 'instagram') {
+        const r = await withBrowser((b) => scanInstagram(b));
+        return json(res, 200, { ...r, text: (r.text || '').slice(0, 1500) });
+      }
+      if (what === 'send') {
+        const r = await withBrowser((b) => sendGmail(b, { to: body.to, subject: body.subject, body: body.text }));
+        return json(res, 200, r);
+      }
+      if (what === 'live') {
+        return json(res, 200, await verifyLive(body.path || '/'));
+      }
+      return json(res, 400, { ok: false, error: 'unknown test' });
+    }
+
     if (u.pathname === '/') {
-      return json(res, 200, { ok: true, service: 'antisocial-core', endpoints: ['/health', '/probe?url='] });
+      return json(res, 200, { ok: true, service: 'antisocial-core', endpoints: ['/health', '/tick', '/status', '/admin/test', '/admin/deploy', '/secrets/cookies'] });
     }
     return json(res, 404, { ok: false, error: 'not_found' });
   } catch (e) {
-    return json(res, 500, { ok: false, error: String(e && e.message || e) });
+    console.error('request error', e.message);
+    return json(res, 500, { ok: false, error: String(e && e.message || e).slice(0, 300) });
   }
 });
 
 const port = Number(process.env.PORT || 10000);
-server.listen(port, '0.0.0.0', () => {
-  console.log(`antisocial-core probe listening on ${port}`);
+server.listen(port, '0.0.0.0', async () => {
+  console.log(`antisocial-core listening on ${port}`);
+  await init();
 });
