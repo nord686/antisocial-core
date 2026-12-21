@@ -122,7 +122,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (u.pathname === '/secrets/cookies' && req.method === 'POST') {
-      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      if (!authorized(req) && !(config.syncSecret && req.headers['x-sync-key'] === config.syncSecret)) return json(res, 401, { ok: false, error: 'unauthorized' });
       const body = await parseJsonBody(req);
       const domain = String(body.domain || '').replace(/[^a-z0-9.-]/gi, '');
       if (!domain || !/^[a-z0-9.-]+$/i.test(domain)) return json(res, 400, { ok: false, error: 'bad domain' });
@@ -150,7 +150,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ...r, text: (r.text || '').slice(0, 1500) });
       }
       if (what === 'instagram') {
-        const r = await withBrowser((b) => scanInstagram(b));
+        const r = await withBrowser((b) => scanInstagram(b, { light: !!body.light }));
         return json(res, 200, { ...r, text: (r.text || '').slice(0, 1500) });
       }
       if (what === 'send') {
