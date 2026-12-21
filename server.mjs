@@ -197,7 +197,7 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
       if (!loginJob) return json(res, 200, { status: 'none' });
       const r = loginJob.result || {};
-      return json(res, 200, { what: loginJob.what, status: loginJob.status, startedAt: loginJob.startedAt, finishedAt: loginJob.finishedAt || null, loggedIn: r.loggedIn, cookies: r.cookies, verify: r.verify, storage: r.storage, error: r.error, challenge: r.challenge, badPassword: r.badPassword, steps: (r.steps || []).slice(-6) });
+      return json(res, 200, { what: loginJob.what, status: loginJob.status, startedAt: loginJob.startedAt, finishedAt: loginJob.finishedAt || null, loggedIn: r.loggedIn, cookies: r.cookies, formFilled: r.formFilled, submitClicked: r.submitClicked, verify: r.verify, storage: r.storage, error: r.error, challenge: r.challenge, badPassword: r.badPassword, steps: (r.steps || []).slice(-6) });
     }
 
     if (u.pathname === '/admin/deploy' && req.method === 'POST') {
