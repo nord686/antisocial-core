@@ -14,6 +14,7 @@ import { llmStatus, generateJson } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
+import { webRun } from './lib/webtool.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igLike, igComment } from './lib/instagram.mjs';
@@ -275,6 +276,10 @@ const server = http.createServer(async (req, res) => {
       if (what === 'ig_follow') return json(res, 200, await withBrowser((b) => igFollow(b, { username: String(body.username || '') })));
       if (what === 'ig_like') return json(res, 200, await withBrowser((b) => igLike(b, { url: String(body.url || '') })));
       if (what === 'ig_comment') return json(res, 200, await withBrowser((b) => igComment(b, { url: String(body.url || ''), text: String(body.text || '') })));
+      if (what === 'web_run') {
+        const out = await webRun({ site: String(body.site || 'generic'), actions: Array.isArray(body.actions) ? body.actions : [], startUrl: String(body.startUrl || ''), textLimit: Number(body.textLimit) || 2200, persist: body.persist !== false });
+        return json(res, 200, out);
+      }
       if (what === 'page_probe') {
         const out = await probeUrls({ site: String(body.site || 'instagram'), urls: Array.isArray(body.urls) ? body.urls : [body.url].filter(Boolean), waitMs: Number(body.waitMs) || 6000, textLimit: Number(body.textLimit) || 1400 });
         return json(res, 200, { results: out });
