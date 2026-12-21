@@ -15,6 +15,7 @@ import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searc
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
 import { webRun } from './lib/webtool.mjs';
+import { clearSiteState } from './lib/browser.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igLike, igComment } from './lib/instagram.mjs';
@@ -149,6 +150,8 @@ const server = http.createServer(async (req, res) => {
       if (!raw || raw.length > 2 * 1024 * 1024) return json(res, 400, { ok: false, error: 'bad data' });
       saveCookieFile(domain, raw);
       const stored = await kvPut('cookie:' + domain, raw);
+      const siteMap = { 'substack.com': ['substack'], 'reddit.com': ['reddit'], 'behance.net': ['behance'], 'google.com': ['gmail', 'google', 'youtube'], 'medium.com': ['medium'], 'cara.app': ['cara'], '500px.com': ['500px'], 'flickr.com': ['flickr'], 'pinterest.com': ['pinterest'], 'instagram.com': ['instagram'] };
+      for (const st of (siteMap[domain.toLowerCase()] || [])) await clearSiteState(st);
       let count = 0;
       try { const j = JSON.parse(raw); count = Array.isArray(j) ? j.length : (j.cookies ? j.cookies.length : 0); } catch {}
       return json(res, 200, { ok: true, domain, cookies: count, kv: stored });
