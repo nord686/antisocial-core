@@ -6,61 +6,90 @@ Remote, always-on continuation of the **Anti Social** bot (Andy Moro / @street.c
 
 | Piece | Where | Role |
 |---|---|---|
-| **Render web service** `antisocial-core` | https://antisocial-core.onrender.com (Render free, Frankfurt, Docker + Playwright Chromium) | Autonomous loop: research, drafts, handoff queue, site edits + Surge deploy, report. Also checks device heartbeat. |
-| **Cloudflare Worker** `antisocial-autopilot` | https://antisocial-autopilot.nord686.workers.dev | Cron `*/5 * * * *` → wakes/pings Render core and POSTs `/tick`; KV stores device heartbeat and cookie backups. |
-| **State repo** `nord686/antisocial-state` (private) | GitHub | Shared workspace (`mission.md`, `next_action.md`, `pipeline/`, `content/`, `site/`, `skills/` + `remote/` owned by core). Both device and core commit/push to the same repo. |
-| **Device** (iPad, Anti Social bot) | FishPocket app | Runs when online; owns login-bound actions (Instagram, Gmail, Flickr, Reddit, Substack, Behance). Calls `tools/remote_sync.sh` (heartbeat + git sync) and consumes `remote/device-queue.md` / `remote/drafts/`. |
+| **Render web service** `antisocial-core` | https://antisocial-core.onrender.com (Render free 512 MB, Frankfurt, Docker + Playwright Chromium) | Autonomous loop: research, drafts, handoff queue, site edits + Surge deploy, report, Gmail via bridge, Instagram UI actions, device heartbeat. |
+| **Cloudflare Worker** `antisocial-autopilot` | https://antisocial-autopilot.nord686.workers.dev | Cron `*/5 * * * *` → wakes/pings Render core and POSTs `/tick`; KV stores device heartbeat, cookie/state backups. |
+| **State repo** `nord686/antisocial-state` (private) | GitHub | Shared workspace (`mission.md`, `next_action.md`, `pipeline/`, `content/`, `site/`, `skills/` + `remote/` owned by core). Both device and core commit/push. |
+| **Device** (Anti Social bot) | FishPocket app | Runs when online; still owns platforms without a server session (Substack, Behance, Reddit, 500px, form submissions) and posts on Instagram (owner-only rule). Calls `tools/remote_sync.sh` and reads `remote/`. |
 
 ### Modes
 
 - **Device online** (heartbeat < 12 min old): core is in *shadow mode* — no LLM calls, no actions, only continues answering `/tick` (cheap) and keeps the Render instance warm.
-- **Device offline** (> 12 min without heartbeat): core runs an autonomous tick every 20 min (day 07–23 Istanbul) / 60 min (night): one useful step chosen by the LLM from the mission, `next_action.md`, recent log and skills.
+- **Device offline** (> 12 min without heartbeat): core runs an autonomous tick every 20 min (day 07–23 Istanbul) / 60 min (night): one useful step chosen by the LLM from mission, `next_action.md`, recent log and skills.
 - A manual `POST /tick {"force": true}` runs a tick regardless of mode.
 
-### Actions the core can take
+## Autonomous channels (21.12.2026)
 
-- `research` — Bing search + reading top pages + strict LLM extraction of **verified free** opportunities (contests, open calls, galleries, media). Saves `remote/research/YYYY-MM-DD-*.md`. Never invents facts; paid opportunities are rejected.
-- `draft` — ready-made drafts (pitches, emails, contest answers, captions, content plans, replies) → `remote/drafts/`.
-- `handoff` — concrete tasks for the device in `remote/device-queue.md` (things that require the logged-in device).
-- `site_edit` — exact search/replace edits in `site/*.html|xml|txt|css`, then Surge deploy and IndexNow ping; verifies the live page.
-- `report` — summary for Andy in `remote/report.md`.
-- `noop` — nothing useful right now.
+### Gmail (works without the device)
+- **Mail bridge**: Google Apps Script web app inside Andy's Google account (`street.camera.action@gmail.com`), project "Untitled project" → env `MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`. Runs on Google's side (no IP/login binding, no password), free.
+- Actions: `gmail_scan` (read unread/search/thread → digest in `remote/inbox/`), `gmail_send` (send from the Gmail address; `ALLOW_GMAIL_SEND=1`, `MAX_GMAIL_SENDS_PER_DAY=40`; copies to `remote/outbox/`).
+- Script actions: `inbox`, `search`, `thread`, `markRead`, `send`; token-protected.
 
-### What stays on the device (verified, hard limitation)
+### Instagram (works without the device)
+- Server-side login was performed once in the Render browser (username/password + 2FA code from Andy's authenticator; "Trust this device" checked). Password lives only in Render env (`INSTAGRAM_USERNAME`, `INSTAGRAM_PASSWORD`).
+- Session = cookies + `storageState` (localStorage) saved to KV (`cookie:instagram.com`, `state:instagram`) and restored after every restart; verified to survive a Render redeploy.
+- Actions (web UI only, human-like, one action per tick, keyword/length validated):
+  - `ig_scan` — own profile counts + latest post shortcodes, notifications, Direct inbox; reads unread conversations; LLM digest with suggested replies → `remote/inbox/ig-*.md`.
+  - `ig_dm_reply` — reply in an existing Direct thread (`to`, `text`).
+  - `ig_dm_send` — new Direct message (`username`, `text`).
+  - `ig_follow` — follow (`username`).
+  - `ig_like` — like a post (`url`).
+  - `ig_comment` — short meaningful comment (`url`, `text`, no links).
+- Daily quotas enforced in code: like 30, comment 6, follow 15, DM replies 12, new DM 8.
+- **Standing rules**: never publish posts/Reels/Stories (only Andy), never change profile/bio/password/security, never delete content; stop and report on captcha/limit/security challenge.
+- Interactive login control API: `POST /admin/login {what:"instagram"}` (async job, `maxWaitMs` up to 900000), `GET /admin/login/status`, `POST /admin/login/action {action:"click"|"code"|"autoEmail"|"stop", value}`.
 
-Login-bound platforms (Instagram, Gmail, Flickr, Pinterest, Reddit, Substack, Behance) reject session cookies replayed from a datacenter IP: we exported the real browser cookies and tested Gmail and Instagram from the core — both showed a login wall even with all cookies and a realistic desktop User-Agent. The device also stays logged in (account not invalidated). Therefore the core never attempts those logins, never sends mail, never posts; it prepares drafts and queues explicit steps for the device. Content publication to Instagram is by the owner only (standing rule) in any case.
+### Flickr / Pinterest
+- Fresh server logins with the saved credentials (`FLICKR_EMAIL/PASSWORD`, `PINTEREST_EMAIL/PASSWORD`) via `POST /admin/login {what:"flickr"|"pinterest"}` (async job, status as above). Sessions (cookies + storageState) persist in KV and survive restarts. Verified: Flickr profile `photos/205263526@N02`, Pinterest home feed.
+- These sessions are established on the server because exports from the device are rejected from a datacenter IP.
+
+### Threads
+- Device cookies are accepted from the server (Threads not in active use per Andy's 21.12 instruction).
+
+### Still device-only
+- Substack, Behance, Reddit, 500px, contest upload forms; Instagram publishing (owner only by standing rule); 2FA/SMS challenges on new logins.
 
 ## Environment variables (Render)
 
 Names only — values live in the Render dashboard / env API:
 
-`GEMINI_API_KEY`, `GROQ_API_KEY`, `GITHUB_TOKEN`, `STATE_REPO`, `CORE_SECRET`, `SYNC_SECRET`, `WORKER_URL`, `WORKER_SECRET`, `SURGE_NETRC_B64`, `SURGE_DOMAIN`, `INDEXNOW_KEY`, `GEMINI_MODEL` (`gemini-3.5-flash-lite`), `GROQ_MODEL` (`openai/gpt-oss-120b`), `MIN_INTERVAL_DAY`, `MIN_INTERVAL_NIGHT`, `DEVICE_FRESH_MINUTES`, `ALLOW_GMAIL_SEND` (`0`).
+`GEMINI_API_KEY`, `GROQ_API_KEY` (free LLM: Gemini 3.5 Flash Lite → Groq GPT-OSS-120B fallback), `GITHUB_TOKEN`, `STATE_REPO`, `CORE_SECRET`, `SYNC_SECRET`, `WORKER_URL`, `WORKER_SECRET`, `SURGE_NETRC_B64`, `SURGE_DOMAIN`, `INDEXNOW_KEY`, `GEMINI_MODEL`, `GROQ_MODEL`, `MIN_INTERVAL_DAY`, `MIN_INTERVAL_NIGHT`, `DEVICE_FRESH_MINUTES`, `ALLOW_GMAIL_SEND`, `MAX_GMAIL_SENDS_PER_DAY`, `MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `INSTAGRAM_USERNAME`, `INSTAGRAM_PASSWORD`, `FLICKR_EMAIL`, `FLICKR_PASSWORD`, `PINTEREST_EMAIL`, `PINTEREST_PASSWORD`.
 
-Worker bindings: KV `KV` (namespace `antisocial-core`), secrets `CORE_KEY`, `SYNC_KEY`, plain `CORE_URL`.
+LLM usage is free-only: Gemini 3.5 Flash Lite (free tier) with automatic fallback to Groq `openai/gpt-oss-120b`. No paid providers or models.
 
-LLM usage is free-only: Gemini 3.5 Flash Lite (free tier) with automatic fallback to Groq `openai/gpt-oss-120b` (free tier) when Gemini is overloaded. No paid providers or models are configured.
+## Memory notes (Render free 512 MB)
+
+Playwright Chromium can OOM a 512 MB instance if run naively. The browser is memory-tuned:
+- images / media / fonts are blocked per request (`context.route`), viewport 1024×768;
+- browsers are serialized (one at a time) and GC runs after closing (`--expose-gc`);
+- contexts load `storageState` (cookies + localStorage) and fall back to cookie files;
+- long logins run as async jobs (`GET /admin/login/status`), not as blocking HTTP requests.
 
 ## Core HTTP API
 
 - `GET /health` — liveness, memory, Istanbul time.
-- `POST /tick` (`Authorization: Bearer CORE_SECRET`) — schedule a tick; `{"force":true}` bypasses shadow mode/interval; `?wait=1` runs synchronously (testing).
+- `POST /tick` (`Authorization: Bearer CORE_SECRET`) — schedule a tick; `{"force":true}` bypasses shadow mode/interval; `?wait=1` runs synchronously.
 - `GET /status` (auth) — LLM state, last result, deviceOnline, repo state.
 - `POST /device/ping` (`x-sync-key: SYNC_SECRET`) — device heartbeat.
-- `POST /secrets/cookies` (`x-sync-key`) — store exported browser cookies (backed up to Worker KV); currently unused by the agent because platform logins are not accepted server-side.
+- `POST /secrets/cookies` (`x-sync-key`) — store exported browser cookies (KV-backed).
 - `POST /admin/deploy` (auth) — deploy `site/` to Surge + verify.
-- `POST /admin/test` (auth) — `{"what":"gmail|instagram|send|live|llm|research"}` diagnostics.
+- `POST /admin/login` (auth) — async login job for `flickr|pinterest|instagram`; `{"wait":true}` blocks.
+- `GET /admin/login/status` (auth) — job snapshot/result (twofa, snapshot text, codeResult…).
+- `POST /admin/login/action` (auth) — `click`, `code`, `autoEmail`, `stop` for interactive 2FA.
+- `POST /admin/test` (auth) — diagnostics: `gmail`/`mail_ping`/`mail_inbox`/`mail_send`, `ig_scan`, `ig_profile`, `ig_notifications`, `ig_inbox`, `ig_dm_reply` (supports `dryRun`), `ig_dm_send` (dryRun), `ig_follow`, `ig_like`, `ig_comment`, `probe_sites`, `probe_env`, `probe_net`, `page_probe`, `live`, `llm`, `research`, `send`.
+- `POST /admin/kvtest`, `GET /admin/sysinfo` — KV write/read check and memory diagnostics.
 
 ## Device scripts (in `smm/tools/`)
 
 - `remote_sync.sh` — heartbeat + git sync (commit local, merge remote, push), throttled to 3 min.
-- `remote_cookies.sh` — export browser cookies and upload to core (kept for future; not needed while servers reject sessions).
-- `cookie_repair.mjs`, `cookie_upload.mjs` — helpers for the above.
+- `remote_cookies.sh` — export browser cookies and upload to core (kept for platforms where it still works, e.g. Threads).
+- `cookie_repair.mjs`, `cookie_upload.mjs`, `cookie_merge_run.mjs` — helpers for the above.
 
-## Verification
+## Verification (21.12.2026)
 
-1. `GET /health` → `{ok:true,"ready":true}`; `/status` shows `deviceOnline` and `lastResult`.
-2. Worker cron: KV `lastCron`/`lastTickDispatch` update every 5 minutes (`...:202`).
-3. Forced tick ran: `draft` action created `remote/drafts/2026-12-21-drafts-dm_walls_offer.md` and pushed a commit to the state repo.
-4. Research: see `POST /admin/test {"what":"research"}` and `remote/research/`.
-5. Surge: `POST /admin/deploy` returned `ok:true` and `https://andymoro.surge.sh/` answered HTTP 200.
-6. No paid services: Render free plan, Cloudflare Workers free, GitHub free, Gemini/Groq free models. No additional background process on the device — only short scripts invoked by the bot.
+1. `/health` → `{ok:true,"ready":true}`.
+2. Worker cron: KV `lastCron`/`lastTickDispatch` update every 5 minutes.
+3. Gmail bridge: read inbox via Render OK; test email "Anti Social mail bridge test 18:30" sent via bridge and found in inbox.
+4. Instagram: login with password + TOTP completed; verify shows the home feed; probe OK; session survives a Render redeploy (cookies + storageState from KV).
+5. Flickr: `/admin/login {what:"flickr"}` → verify profile `photos/205263526@N02` OK after restart. Pinterest: verify home feed with "Light & Company" boards OK.
+6. IG reads: profile counts (165 posts / 268 followers / 211 following), notifications list, Direct inbox + unread thread conversation read; DM typing dry-run OK (Send button appears).
+7. Site: Surge deploy `andymoro.surge.sh` HTTP 200; no paid services.
