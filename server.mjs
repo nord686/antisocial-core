@@ -9,7 +9,7 @@ import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning } from './lib/agent.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat } from './lib/workerapi.mjs';
 import { llmStatus, generateJson } from './lib/llm.mjs';
-import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail } from './lib/browser.mjs';
+import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 
 function mem() {
@@ -158,6 +158,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'send') {
         const r = await withBrowser((b) => sendGmail(b, { to: body.to, subject: body.subject, body: body.text }));
+        return json(res, 200, r);
+      }
+      if (what === 'search') {
+        const r = await withBrowser((b) => searchDebug(b, String(body.engine || 'bing'), String(body.query || 'free photography open call 2027')));
         return json(res, 200, r);
       }
       if (what === 'research') {
