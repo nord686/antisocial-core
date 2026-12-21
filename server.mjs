@@ -277,7 +277,7 @@ const server = http.createServer(async (req, res) => {
       if (what === 'ig_like') return json(res, 200, await withBrowser((b) => igLike(b, { url: String(body.url || '') })));
       if (what === 'ig_comment') return json(res, 200, await withBrowser((b) => igComment(b, { url: String(body.url || ''), text: String(body.text || '') })));
       if (what === 'web_run') {
-        const out = await webRun({ site: String(body.site || 'generic'), actions: Array.isArray(body.actions) ? body.actions : [], startUrl: String(body.startUrl || ''), textLimit: Number(body.textLimit) || 2200, persist: body.persist !== false });
+        const out = await webRun({ site: String(body.site || 'generic'), actions: Array.isArray(body.actions) ? body.actions : [], startUrl: String(body.startUrl || ''), textLimit: Number(body.textLimit) || 2200, persist: body.persist !== false, userAgent: String(body.userAgent || body.ua || '') || undefined });
         return json(res, 200, out);
       }
       if (what === 'page_probe') {
