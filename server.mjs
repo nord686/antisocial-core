@@ -54,6 +54,7 @@ async function parseJsonBody(req) {
 
 let ready = false;
 let lastTestResult = null;
+let loginJob = null;
 async function init() {
   try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
   try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
@@ -167,20 +168,36 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
       const body = await parseJsonBody(req);
       const what = String(body.what || '');
-      let out;
-      if (what === 'flickr') {
-        out = await withBrowser((b) => loginFlickr(b, { email: String(body.email || process.env.FLICKR_EMAIL || ''), password: String(body.password || process.env.FLICKR_PASSWORD || '') }));
-      } else if (what === 'pinterest') {
-        out = await withBrowser((b) => loginPinterest(b, { email: String(body.email || process.env.PINTEREST_EMAIL || ''), password: String(body.password || process.env.PINTEREST_PASSWORD || '') }));
-      } else if (what === 'instagram') {
-        out = await withBrowser((b) => loginInstagram(b, { username: String(body.username || process.env.INSTAGRAM_USERNAME || ''), password: String(body.password || process.env.INSTAGRAM_PASSWORD || ''), autoCode: body.autoCode !== false, maxWaitMs: Number(body.maxWaitMs) || 150000 }));
-      } else {
-        return json(res, 400, { ok: false, error: 'unknown site' });
+      if (!['flickr', 'pinterest', 'instagram'].includes(what)) return json(res, 400, { ok: false, error: 'unknown site' });
+      if (loginJob && loginJob.status === 'running') return json(res, 409, { ok: false, error: 'login already running', what: loginJob.what, startedAt: loginJob.startedAt });
+      const job = { what, startedAt: new Date().toISOString(), status: 'running', result: null };
+      loginJob = job;
+      const run = (async () => {
+        let out;
+        if (what === 'flickr') {
+          out = await withBrowser((b) => loginFlickr(b, { email: String(body.email || process.env.FLICKR_EMAIL || ''), password: String(body.password || process.env.FLICKR_PASSWORD || '') }));
+        } else if (what === 'pinterest') {
+          out = await withBrowser((b) => loginPinterest(b, { email: String(body.email || process.env.PINTEREST_EMAIL || ''), password: String(body.password || process.env.PINTEREST_PASSWORD || '') }));
+        } else {
+          out = await withBrowser((b) => loginInstagram(b, { username: String(body.username || process.env.INSTAGRAM_USERNAME || ''), password: String(body.password || process.env.INSTAGRAM_PASSWORD || ''), autoCode: body.autoCode !== false, maxWaitMs: Number(body.maxWaitMs) || 150000 }));
+        }
+        job.result = out;
+        job.status = 'done';
+        job.finishedAt = new Date().toISOString();
+        return out;
+      })().catch((e) => { job.result = { ok: false, error: String(e && e.message || e).slice(0, 300) }; job.status = 'error'; job.finishedAt = new Date().toISOString(); });
+      if (body.wait === true) {
+        const out = await run;
+        return json(res, 200, out || { ok: false });
       }
-      if (out && out.loggedIn) {
-        try { lastTestResult = { at: new Date().toISOString(), login: what, ok: true }; } catch {}
-      }
-      return json(res, 200, out || { ok: false });
+      return json(res, 202, { ok: true, started: true, what });
+    }
+
+    if (u.pathname === '/admin/login/status' && req.method === 'GET') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      if (!loginJob) return json(res, 200, { status: 'none' });
+      const r = loginJob.result || {};
+      return json(res, 200, { what: loginJob.what, status: loginJob.status, startedAt: loginJob.startedAt, finishedAt: loginJob.finishedAt || null, loggedIn: r.loggedIn, cookies: r.cookies, verify: r.verify, storage: r.storage, error: r.error, challenge: r.challenge, badPassword: r.badPassword, steps: (r.steps || []).slice(-6) });
     }
 
     if (u.pathname === '/admin/deploy' && req.method === 'POST') {
