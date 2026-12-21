@@ -1,5 +1,7 @@
 // Anti Social off-device core — autonomous remote loop + browser for Andy Moro.
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import v8 from 'node:v8';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, istanbulNow } from './lib/config.mjs';
@@ -146,6 +148,12 @@ const server = http.createServer(async (req, res) => {
       let count = 0;
       try { const j = JSON.parse(raw); count = Array.isArray(j) ? j.length : (j.cookies ? j.cookies.length : 0); } catch {}
       return json(res, 200, { ok: true, domain, cookies: count, kv: stored });
+    }
+
+    if (u.pathname === '/admin/sysinfo' && req.method === 'GET') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const ps = await new Promise((resolve) => execFile('ps', ['-eo', 'pid,rss,comm', '--sort=-rss'], { timeout: 5000 }, (err, stdout) => resolve(err ? String(err.message) : String(stdout || '').split('\n').slice(0, 12).join('\n'))));
+      return json(res, 200, { mem: process.memoryUsage(), rssMB: Math.round(process.memoryUsage().rss / 1048576), ps, heapLimitMB: Math.round(v8.getHeapStatistics().heap_size_limit / 1048576) });
     }
 
     if (u.pathname === '/admin/kvtest' && req.method === 'POST') {
