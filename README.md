@@ -93,3 +93,15 @@ Playwright Chromium can OOM a 512 MB instance if run naively. The browser is mem
 5. Flickr: `/admin/login {what:"flickr"}` → verify profile `photos/205263526@N02` OK after restart. Pinterest: verify home feed with "Light & Company" boards OK.
 6. IG reads: profile counts (165 posts / 268 followers / 211 following), notifications list, Direct inbox + unread thread conversation read; DM typing dry-run OK (Send button appears).
 7. Site: Surge deploy `andymoro.surge.sh` HTTP 200; no paid services.
+
+## v2 (21.12.2026): полноценный двойник Anti Social
+
+Ядро перестроено из «одношагового помощника» в агентный цикл, повторяющий работу Anti Social, пока устройство оффлайн/остановлено:
+
+- **Тот же контекст:** характер, цели, правила и стоп-сигналы Anti Social; `mission.md`, полная общая память `remote/memory/shared.md` (снимок MEMORY.md + тем Anti Social; ядро добавляет через `remember`), оглавление `skills/street-photo-smm/SKILL.md` (124 КБ; нужные разделы читаются через read_file/grep), свежий `next_action.md`, хвосты `ig_log.md` и `remote/agent-log.md`.
+- **Многошаговый цикл:** до 6 шагов за тик (JSON-протокол `tool`+`args`): мысль → инструмент → наблюдение → следующий шаг → `done` с итогом. Сохраняет `remote/core-last-tick.md` (расшифровка тика) и `remote/core-status.md`.
+- **Инструменты:** `read_file`, `list_files`, `grep`, `write_file`, `edit_file`, `bash` (без секретов в окружении), `remember`, `web_search`, `web_fetch`, `http_fetch`, `github`, `mail_scan/mail_thread/mail_send`, `ig_scan/ig_dm_reply/ig_dm_send/ig_follow/ig_like/ig_comment`, `research`, `draft`, `handoff`, `report`, `site_edit`, `deploy_site`.
+- **Модель:** Gemini 3.5 Flash → fallback Gemini 3.5 Flash Lite → Gemini 3.1 Flash Lite → Groq GPT-OSS-120B (все бесплатные). Бэкоффы по моделям.
+- **Синхронизация и защита от дублей:** ядро работает только при устаревшем heartbeat (25 мин); перед каждым изменяющим шагом перепроверяет, не вернулось ли устройство; не правит `next_action.md`/`ig_log.md`, пишет только в `remote/`; Anti Social читает `remote/agent-log.md`/`core-status.md` перед работой. Проверочные тики (dryRun) помечаются в логе.
+- **Проверка:** `POST /admin/test {"what":"agent_plan"}` — превью первого шага; `POST /tick {"force":true,"dryRun":true}` — безопасный прогон только читающих инструментов.
+- **Остаётся устройству:** Substack, Reddit, Behance, 500px, формы с загрузкой файлов, публикация в Instagram (только Энди); для них ядро пишет handoff в `remote/device-queue.md`.
