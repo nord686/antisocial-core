@@ -48,6 +48,7 @@ async function parseJsonBody(req) {
 }
 
 let ready = false;
+let lastTestResult = null;
 async function init() {
   try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
   try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
@@ -108,6 +109,7 @@ const server = http.createServer(async (req, res) => {
         running: isRunning(),
         deviceOnline: await deviceOnline(),
         lastResult: getLastResult(),
+        lastTestResult,
         llm: llmStatus(),
         state,
         now: istanbulNow(),
@@ -159,8 +161,13 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, r);
       }
       if (what === 'research') {
-        const out = await executeAction({ action: 'research', queries: body.queries || ['free photography open call January 2027 black and white'], focus: body.focus || 'бесплатные опен-коллы для стрит-фотографа' }, {});
-        return json(res, 200, out);
+        const action = { action: 'research', queries: body.queries || ['free photography open call January 2027 black and white'], focus: body.focus || 'бесплатные опен-коллы для стрит-фотографа' };
+        if (body.wait === true) {
+          lastTestResult = { at: new Date().toISOString(), ...(await executeAction(action, {})) };
+          return json(res, 200, lastTestResult);
+        }
+        executeAction(action, {}).then((out) => { lastTestResult = { at: new Date().toISOString(), ...out }; }).catch((e) => { lastTestResult = { at: new Date().toISOString(), ok: false, error: String(e.message || e).slice(0, 300) }; });
+        return json(res, 202, { ok: true, accepted: true });
       }
       if (what === 'llm') {
         const r = await generateJson({ system: 'Ты — тестовый ассистент. Отвечай JSON.', user: 'Верни JSON {"ok":true,"note":"pong"}', maxTokens: 60, temperature: 0 });
