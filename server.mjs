@@ -8,7 +8,7 @@ import { config, istanbulNow } from './lib/config.mjs';
 import { WS, appendText, readJson } from './lib/fsutil.mjs';
 import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
-import { runTick, getLastResult, isRunning } from './lib/agent.mjs';
+import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
@@ -103,15 +103,16 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
       const body = await parseJsonBody(req);
       const force = !!body.force || u.pathname === '/admin/tick' || u.searchParams.get('force') === '1';
+      const dryRun = !!body.dryRun;
       if (u.searchParams.get('wait') === '1') {
-        const out = await runTick({ force, reason: u.pathname });
+        const out = await runTick({ force, reason: u.pathname, dryRun });
         return json(res, 200, out);
       }
       if (body.sync && !isRunning()) {
-        const out = await runTick({ force, reason: u.pathname });
+        const out = await runTick({ force, reason: u.pathname, dryRun });
         return json(res, 200, out);
       }
-      runTick({ force, reason: u.pathname }).catch((e) => console.error('tick error', e.message));
+      runTick({ force, reason: u.pathname, dryRun }).catch((e) => console.error('tick error', e.message));
       return json(res, 202, { ok: true, accepted: true, force });
     }
 
@@ -264,6 +265,7 @@ const server = http.createServer(async (req, res) => {
         const r = await mailSend({ to: String(body.to || ''), subject: String(body.subject || ''), body: String(body.text || body.body || '') });
         return json(res, 200, r);
       }
+      if (what === 'agent_plan') return json(res, 200, await previewFirstStep());
       if (what === 'ig_scan') { const out = await executeAction({ action: 'ig_scan', max: body.max || 3 }, {}); return json(res, 200, out); }
       if (what === 'ig_profile') return json(res, 200, await withBrowser((b) => igProfile(b)));
       if (what === 'ig_notifications') return json(res, 200, await withBrowser((b) => igNotifications(b, { limit: Number(body.limit) || 2400 })));
