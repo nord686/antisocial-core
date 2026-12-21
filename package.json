@@ -1,0 +1,14 @@
+{
+  "name": "antisocial-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Off-device Anti Social core: autonomous promotion loop and remote browser for Andy Moro (street.camera.action)",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "playwright": "^1.66.1"
+  }
+}
