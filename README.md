@@ -45,8 +45,10 @@ Remote, always-on continuation of the **Anti Social** bot (Andy Moro / @street.c
 ### Threads
 - Device cookies are accepted from the server (Threads not in active use per Andy's 21.12 instruction).
 
-### Still device-only
-- Substack, Behance, Reddit, 500px, contest upload forms; Instagram publishing (owner only by standing rule); 2FA/SMS challenges on new logins.
+### Server browser (v3, 21.12.2026)
+- A generic server-side browser tool now mirrors the device's `browser` skill: multi-action runs in a persistent per-site session (`cookies + localStorage` saved to KV), with goto/click/type/press/upload/select/eval/scroll/back/reload and page snapshots (text, buttons, inputs, links). The agent uses it for Substack, Reddit, Behance, 500px, Medium, Cara, YouTube, contest/application forms and any other web UI. Tool: `browser {site, actions:[...]}`; debug: `POST /admin/test {"what":"web_run","site":"...","actions":[...]}`.
+- Verified reachable pages: Substack sign-in page and publication, 500px login form, Cara login. Server datacenter IP blocks observed: Reddit (network policy 403 on www and old), 500px (reCAPTCHA score below threshold), Medium/Cara/Behance (Cloudflare challenge/403), Behance (audio CAPTCHA). Those remain handoff unless a working session/login is supplied; the browser records exactly what blocked instead of bypassing.
+- Still device-only: Instagram publishing (owner only by standing rule), payment/lersonal-data steps, 2FA/SMS challenges on new logins, and sites that block datacenter IPs listed above.
 
 ## Environment variables (Render)
 
@@ -105,3 +107,12 @@ Playwright Chromium can OOM a 512 MB instance if run naively. The browser is mem
 - **Синхронизация и защита от дублей:** ядро работает только при устаревшем heartbeat (25 мин); перед каждым изменяющим шагом перепроверяет, не вернулось ли устройство; не правит `next_action.md`/`ig_log.md`, пишет только в `remote/`; Anti Social читает `remote/agent-log.md`/`core-status.md` перед работой. Проверочные тики (dryRun) помечаются в логе.
 - **Проверка:** `POST /admin/test {"what":"agent_plan"}` — превью первого шага; `POST /tick {"force":true,"dryRun":true}` — безопасный прогон только читающих инструментов.
 - **Остаётся устройству:** Substack, Reddit, Behance, 500px, формы с загрузкой файлов, публикация в Instagram (только Энди); для них ядро пишет handoff в `remote/device-queue.md`.
+
+
+## v3 (21.12.2026): серверный браузер и полный паритет
+
+- **`lib/webtool.mjs` + инструмент `browser`:** серия действий за один вызов в постоянной сессии сайта (cookies + localStorage в KV); действия `goto/click/type/press/wait/wait_for/upload/select/eval/scroll/back/reload`; в ответе — последний снимок страницы (текст, кнопки, поля, ссылки). Поддерживает загрузку файлов из репо состояния (для форм/заявок).
+- **Проверено на сервере:** Substack (страница входа и публикация), 500px (форма входа, затем reCAPTCHA score below threshold), Cara (Cloudflare 403), Medium (Cloudflare), Reddit (403 network policy на www и old.reddit), Behance (капча). Gmail/Instagram/Flickr/Pinterest работают через прежние сессии/мосты.
+- **Ограничение egress:** Render-IP блокируется Cloudflare/антиботом части площадок; обход не делается. Для таких сайтов ядро оставляет handoff с точной причиной. Если появится рабочая сессия/логин или площадка откроет доступ — `browser` сразу заработает без изменений кода.
+- **Память и скилл:** `skills/street-photo-smm/SKILL.md` подтягивается из state-репо при каждом тике (`git pull`), т.е. совпадает с устройством. `remote/memory/shared.md` — общая память: ядро дописывает факты через `remember`, Anti Social дублирует туда новые `bot_remember`-факты (правило добавлено в `mission.md`).
+- **Следующий шаг для площадок с блоком IP:** рабочая сессия (cookies/storageState с устройства после свежего входа) или иной egress; пока — handoff.
