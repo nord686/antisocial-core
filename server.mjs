@@ -7,7 +7,7 @@ import { WS, appendText, readJson } from './lib/fsutil.mjs';
 import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning } from './lib/agent.mjs';
-import { deviceOnline, kvPut, kvGet, setHeartbeat } from './lib/workerapi.mjs';
+import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
@@ -146,6 +146,13 @@ const server = http.createServer(async (req, res) => {
       let count = 0;
       try { const j = JSON.parse(raw); count = Array.isArray(j) ? j.length : (j.cookies ? j.cookies.length : 0); } catch {}
       return json(res, 200, { ok: true, domain, cookies: count, kv: stored });
+    }
+
+    if (u.pathname === '/admin/kvtest' && req.method === 'POST') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const put = await kvPutDetailed('selftest', 'hello-' + Date.now());
+      const got = await kvGet('selftest');
+      return json(res, 200, { put, got: got ? String(got).slice(0, 60) : null, workerUrlSet: !!config.workerUrl, secretSet: !!config.workerSecret });
     }
 
     if (u.pathname === '/admin/login' && req.method === 'POST') {
