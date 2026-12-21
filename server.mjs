@@ -67,6 +67,13 @@ async function init() {
           if (v) { fs.writeFileSync(file, v, { mode: 0o600 }); console.log('restored cookies from KV:', d); }
         }
       }
+      for (const site of ['instagram', 'flickr', 'pinterest', 'reddit', 'substack', 'behance', 'threads']) {
+        const sf = path.join(config.secretsDir, 'state-' + site + '.json');
+        if (!fs.existsSync(sf)) {
+          const sv = await kvGet('state:' + site);
+          if (sv) { fs.writeFileSync(sf, sv, { mode: 0o600 }); console.log('restored storage state from KV:', site); }
+        }
+      }
     }
   } catch (e) { console.error('cookie restore error', e.message); }
   ready = true;
