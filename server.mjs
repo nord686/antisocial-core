@@ -13,6 +13,7 @@ import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searc
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv } from './lib/probe.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
+import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -138,6 +139,26 @@ const server = http.createServer(async (req, res) => {
       let count = 0;
       try { const j = JSON.parse(raw); count = Array.isArray(j) ? j.length : (j.cookies ? j.cookies.length : 0); } catch {}
       return json(res, 200, { ok: true, domain, cookies: count, kv: stored });
+    }
+
+    if (u.pathname === '/admin/login' && req.method === 'POST') {
+      if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const body = await parseJsonBody(req);
+      const what = String(body.what || '');
+      let out;
+      if (what === 'flickr') {
+        out = await withBrowser((b) => loginFlickr(b, { email: String(body.email || process.env.FLICKR_EMAIL || ''), password: String(body.password || process.env.FLICKR_PASSWORD || '') }));
+      } else if (what === 'pinterest') {
+        out = await withBrowser((b) => loginPinterest(b, { email: String(body.email || process.env.PINTEREST_EMAIL || ''), password: String(body.password || process.env.PINTEREST_PASSWORD || '') }));
+      } else if (what === 'instagram') {
+        out = await withBrowser((b) => loginInstagram(b, { username: String(body.username || process.env.INSTAGRAM_USERNAME || ''), password: String(body.password || process.env.INSTAGRAM_PASSWORD || ''), autoCode: body.autoCode !== false, maxWaitMs: Number(body.maxWaitMs) || 150000 }));
+      } else {
+        return json(res, 400, { ok: false, error: 'unknown site' });
+      }
+      if (out && out.loggedIn) {
+        try { lastTestResult = { at: new Date().toISOString(), login: what, ok: true }; } catch {}
+      }
+      return json(res, 200, out || { ok: false });
     }
 
     if (u.pathname === '/admin/deploy' && req.method === 'POST') {
