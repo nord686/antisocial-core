@@ -13,7 +13,7 @@ import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/w
 import { llmStatus, generateJson } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
-import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv } from './lib/probe.mjs';
+import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 
@@ -262,6 +262,10 @@ const server = http.createServer(async (req, res) => {
         if (!config.allowGmailSend) return json(res, 200, { ok: false, error: 'gmail send disabled by config' });
         const r = await mailSend({ to: String(body.to || ''), subject: String(body.subject || ''), body: String(body.text || body.body || '') });
         return json(res, 200, r);
+      }
+      if (what === 'page_probe') {
+        const out = await probeUrls({ site: String(body.site || 'instagram'), urls: Array.isArray(body.urls) ? body.urls : [body.url].filter(Boolean), waitMs: Number(body.waitMs) || 6000, textLimit: Number(body.textLimit) || 1400 });
+        return json(res, 200, { results: out });
       }
       if (what === 'ig_page') {
         const out = await withBrowser(async (browser) => {
