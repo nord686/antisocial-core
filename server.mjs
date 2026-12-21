@@ -179,7 +179,7 @@ const server = http.createServer(async (req, res) => {
         } else if (what === 'pinterest') {
           out = await withBrowser((b) => loginPinterest(b, { email: String(body.email || process.env.PINTEREST_EMAIL || ''), password: String(body.password || process.env.PINTEREST_PASSWORD || '') }));
         } else {
-          out = await withBrowser((b) => loginInstagram(b, { username: String(body.username || process.env.INSTAGRAM_USERNAME || ''), password: String(body.password || process.env.INSTAGRAM_PASSWORD || ''), autoCode: body.autoCode !== false, maxWaitMs: Math.min(Number(body.maxWaitMs) || 150000, 600000), control: job.control }));
+          out = await withBrowser((b) => loginInstagram(b, { username: String(body.username || process.env.INSTAGRAM_USERNAME || ''), password: String(body.password || process.env.INSTAGRAM_PASSWORD || ''), autoCode: body.autoCode !== false, maxWaitMs: Math.min(Number(body.maxWaitMs) || 150000, 900000), control: job.control }));
         }
         job.result = out;
         job.status = 'done';
@@ -200,7 +200,7 @@ const server = http.createServer(async (req, res) => {
       const action = String(body.action || '');
       const value = body.value === undefined ? '' : String(body.value);
       if (action === 'click') loginJob.control.click = value.slice(0, 120);
-      else if (action === 'code') loginJob.control.code = value.replace(/[^0-9A-Za-z-]/g, '').slice(0, 12);
+      else if (action === 'code') { loginJob.control.code = value.replace(/[^0-9A-Za-z-]/g, '').slice(0, 12); loginJob.control.codePending = true; loginJob.control.codeSetAt = Date.now(); loginJob.control.codeResult = null; }
       else if (action === 'autoEmail') loginJob.control.autoEmail = value !== '0' && value !== 'false';
       else if (action === 'stop') loginJob.control.stop = true;
       else return json(res, 400, { ok: false, error: 'unknown action' });
@@ -211,7 +211,7 @@ const server = http.createServer(async (req, res) => {
       if (!authorized(req)) return json(res, 401, { ok: false, error: 'unauthorized' });
       if (!loginJob) return json(res, 200, { status: 'none' });
       const r = loginJob.result || {};
-      return json(res, 200, { what: loginJob.what, status: loginJob.status, startedAt: loginJob.startedAt, finishedAt: loginJob.finishedAt || null, loggedIn: r.loggedIn, cookies: r.cookies, formFilled: r.formFilled, fieldLens: r.fieldLens, submitClicked: r.submitClicked, verify: r.verify, storage: r.storage, error: r.error, challenge: r.challenge, badPassword: r.badPassword, twofa: r.twofa, codeSubmitted: r.codeSubmitted, lastClick: r.lastClick, emailCode: r.emailCode, codeFieldMissing: r.codeFieldMissing, snapshot: loginJob.control.snapshot || null, steps: (r.steps || []).slice(-6) });
+      return json(res, 200, { what: loginJob.what, status: loginJob.status, startedAt: loginJob.startedAt, finishedAt: loginJob.finishedAt || null, loggedIn: r.loggedIn, cookies: r.cookies, formFilled: r.formFilled, fieldLens: r.fieldLens, submitClicked: r.submitClicked, verify: r.verify, storage: r.storage, error: r.error, challenge: r.challenge, badPassword: r.badPassword, twofa: r.twofa, codeSubmitted: r.codeSubmitted, lastClick: r.lastClick, emailCode: r.emailCode, codeFieldMissing: r.codeFieldMissing, snapshot: loginJob.control.snapshot || null, pendingCode: !!loginJob.control.code, codeResult: loginJob.control.codeResult || null, steps: (r.steps || []).slice(-6) });
     }
 
     if (u.pathname === '/admin/deploy' && req.method === 'POST') {
