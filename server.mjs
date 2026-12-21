@@ -8,7 +8,7 @@ import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning } from './lib/agent.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat } from './lib/workerapi.mjs';
-import { llmStatus } from './lib/llm.mjs';
+import { llmStatus, generateJson } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail } from './lib/browser.mjs';
 
 function mem() {
@@ -156,6 +156,10 @@ const server = http.createServer(async (req, res) => {
       if (what === 'send') {
         const r = await withBrowser((b) => sendGmail(b, { to: body.to, subject: body.subject, body: body.text }));
         return json(res, 200, r);
+      }
+      if (what === 'llm') {
+        const r = await generateJson({ system: 'Ты — тестовый ассистент. Отвечай JSON.', user: 'Верни JSON {"ok":true,"note":"pong"}', maxTokens: 60, temperature: 0 });
+        return json(res, 200, { result: r, llm: llmStatus() });
       }
       if (what === 'live') {
         return json(res, 200, await verifyLive(body.path || '/'));
