@@ -11,6 +11,7 @@ import { deviceOnline, kvPut, kvGet, setHeartbeat } from './lib/workerapi.mjs';
 import { llmStatus, generateJson } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
+import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv } from './lib/probe.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -177,6 +178,13 @@ const server = http.createServer(async (req, res) => {
         const r = await generateJson({ system: 'Ты — тестовый ассистент. Отвечай JSON.', user: 'Верни JSON {"ok":true,"note":"pong"}', maxTokens: 60, temperature: 0 });
         return json(res, 200, { result: r, llm: llmStatus() });
       }
+      if (what === 'probe_sites') {
+        const r = await probeSites({ cookies: body.cookies !== false, sites: Array.isArray(body.sites) ? body.sites : undefined });
+        return json(res, 200, { results: r });
+      }
+      if (what === 'probe_google') return json(res, 200, await probeGoogleLogin());
+      if (what === 'probe_net') return json(res, 200, { tests: await probeNet() });
+      if (what === 'probe_env') return json(res, 200, await probeBrowserEnv());
       if (what === 'live') {
         return json(res, 200, await verifyLive(body.path || '/'));
       }
