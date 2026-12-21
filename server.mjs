@@ -12,6 +12,7 @@ import { llmStatus, generateJson } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv } from './lib/probe.mjs';
+import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -177,6 +178,16 @@ const server = http.createServer(async (req, res) => {
       if (what === 'llm') {
         const r = await generateJson({ system: 'Ты — тестовый ассистент. Отвечай JSON.', user: 'Верни JSON {"ok":true,"note":"pong"}', maxTokens: 60, temperature: 0 });
         return json(res, 200, { result: r, llm: llmStatus() });
+      }
+      if (what === 'mail_ping') return json(res, 200, { configured: mailConfigured(), result: mailConfigured() ? await mailPing() : null });
+      if (what === 'mail_inbox') {
+        const r = await mailInbox({ query: String(body.query || 'in:inbox'), max: Math.min(Number(body.max) || 5, 10) });
+        return json(res, 200, { ok: !!r.ok, count: r.count, error: r.error, items: (r.items || []).map((x) => ({ id: x.id, subject: x.subject, from: x.from, date: x.date, unread: x.unread, snippet: String(x.body || '').slice(0, 200) })) });
+      }
+      if (what === 'mail_send') {
+        if (!config.allowGmailSend) return json(res, 200, { ok: false, error: 'gmail send disabled by config' });
+        const r = await mailSend({ to: String(body.to || ''), subject: String(body.subject || ''), body: String(body.text || body.body || '') });
+        return json(res, 200, r);
       }
       if (what === 'probe_sites') {
         const r = await probeSites({ cookies: body.cookies !== false, sites: Array.isArray(body.sites) ? body.sites : undefined });
