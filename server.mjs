@@ -16,6 +16,7 @@ import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
+import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igLike, igComment } from './lib/instagram.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -263,6 +264,14 @@ const server = http.createServer(async (req, res) => {
         const r = await mailSend({ to: String(body.to || ''), subject: String(body.subject || ''), body: String(body.text || body.body || '') });
         return json(res, 200, r);
       }
+      if (what === 'ig_profile') return json(res, 200, await withBrowser((b) => igProfile(b)));
+      if (what === 'ig_notifications') return json(res, 200, await withBrowser((b) => igNotifications(b, { limit: Number(body.limit) || 2400 })));
+      if (what === 'ig_inbox') return json(res, 200, await withBrowser((b) => igInbox(b, { maxUnread: Math.min(Number(body.maxUnread) || 3, 5), waitMs: Number(body.waitMs) || 9000 })));
+      if (what === 'ig_dm_reply') return json(res, 200, await withBrowser((b) => igDmReply(b, { to: String(body.to || ''), text: String(body.text || '') })));
+      if (what === 'ig_dm_send') return json(res, 200, await withBrowser((b) => igDmSend(b, { to: String(body.to || ''), text: String(body.text || '') })));
+      if (what === 'ig_follow') return json(res, 200, await withBrowser((b) => igFollow(b, { username: String(body.username || '') })));
+      if (what === 'ig_like') return json(res, 200, await withBrowser((b) => igLike(b, { url: String(body.url || '') })));
+      if (what === 'ig_comment') return json(res, 200, await withBrowser((b) => igComment(b, { url: String(body.url || ''), text: String(body.text || '') })));
       if (what === 'page_probe') {
         const out = await probeUrls({ site: String(body.site || 'instagram'), urls: Array.isArray(body.urls) ? body.urls : [body.url].filter(Boolean), waitMs: Number(body.waitMs) || 6000, textLimit: Number(body.textLimit) || 1400 });
         return json(res, 200, { results: out });
