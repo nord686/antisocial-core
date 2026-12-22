@@ -285,7 +285,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 202, { ok: true, accepted: true });
       }
       if (what === 'git_diag') return json(res, 200, await gitState.diag());
-      if (what === 'selflearn') return json(res, 200, await runSelfLearn({ force: body.force === true }));
+      if (what === 'selflearn') { if (isRunning() || isSelfLearning()) return json(res, 200, { ok: false, error: 'busy: tick or selflearn running' }); return json(res, 200, await runSelfLearn({ force: body.force === true })); }
       if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
       if (what === 'substack_draft_test') {
