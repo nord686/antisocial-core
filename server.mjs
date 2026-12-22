@@ -11,7 +11,8 @@ import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent.mjs';
 import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill, practiceDue } from './lib/selflearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
-import { llmStatus, generateJson, llmProbe } from './lib/llm.mjs';
+import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus } from './lib/llm.mjs';
+import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve } from './lib/infra.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
@@ -65,6 +66,10 @@ let loginJob = null;
 async function init() {
   try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
   try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
+  try {
+    const restored = await restoreCriticalFromKv();
+    if (restored && restored.restored) console.log('restored critical files from KV backup:', restored.restored);
+  } catch (e) { console.error('kv restore error', e.message); }
   try { ensureCoreSkill(); } catch (e) { console.error('self skill init error', e.message); }
   try {
     const local = path.join(config.secretsDir, 'cookies');
@@ -101,6 +106,7 @@ const server = http.createServer(async (req, res) => {
         version: '0.3.0',
         testMode: config.testMode,
         selfLearn: selfLearnInfo(),
+        infra: infraBrief(),
         uptimeSec: Math.round((Date.now() - config.startedAt) / 1000),
         ready,
         running: isRunning(),
@@ -157,6 +163,7 @@ const server = http.createServer(async (req, res) => {
         lastResult: getLastResult(),
         lastTestResult,
         llm: llmStatus(),
+        infra: infraStatus(),
         state,
         now: istanbulNow(),
         git: await gitState.log(),
@@ -287,6 +294,9 @@ const server = http.createServer(async (req, res) => {
       if (what === 'git_diag') return json(res, 200, await gitState.diag());
       if (what === 'selflearn') { if (isRunning() || isSelfLearning()) return json(res, 200, { ok: false, error: 'busy: tick or selflearn running' }); return json(res, 200, await runSelfLearn({ force: body.force === true })); }
       if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
+      if (what === 'infra') return json(res, 200, await runInfraMaintenance({ force: true, reason: 'admin-test' }));
+      if (what === 'reserve_wake') return json(res, 200, await wakeReserve());
+      if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
       if (what === 'substack_draft_test') {
         const c = await substackCreateDraft({ title: '[core test] ' + new Date().toISOString(), subtitle: 'temporary test draft', body: '<p>test draft created by core; deleting.</p>' });
@@ -395,6 +405,13 @@ server.listen(port, '0.0.0.0', async () => {
   console.log(`antisocial-core listening on ${port}`);
   initPromise = init();
   try { await initPromise; } catch (e) { console.error('init failed', e.message); }
+  // Reserve infra + live free-model catalog refresh, in the existing process (throttled internally).
+  refreshModelCatalog().catch((e) => console.error('catalog init error', e.message));
+  runInfraMaintenance({ reason: 'startup' }).catch((e) => console.error('infra init error', e.message));
+  setInterval(() => {
+    runInfraMaintenance({ reason: 'timer' }).catch((e) => console.error('infra timer error', e.message));
+    refreshModelCatalog().catch(() => {});
+  }, 5 * 60_000);
   // Internal self-learning timer: no extra process; worker cron also keeps the service awake.
   if (config.testMode && config.selfLearnEnabled) {
     setInterval(async () => {
