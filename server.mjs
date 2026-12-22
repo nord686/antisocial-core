@@ -259,6 +259,7 @@ const server = http.createServer(async (req, res) => {
         executeAction(action, {}).then((out) => { lastTestResult = { at: new Date().toISOString(), ...out }; }).catch((e) => { lastTestResult = { at: new Date().toISOString(), ok: false, error: String(e.message || e).slice(0, 300) }; });
         return json(res, 202, { ok: true, accepted: true });
       }
+      if (what === 'git_diag') return json(res, 200, await gitState.diag());
       if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
       if (what === 'substack_draft_test') {
