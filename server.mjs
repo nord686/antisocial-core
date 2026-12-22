@@ -255,6 +255,7 @@ const server = http.createServer(async (req, res) => {
         executeAction(action, {}).then((out) => { lastTestResult = { at: new Date().toISOString(), ...out }; }).catch((e) => { lastTestResult = { at: new Date().toISOString(), ok: false, error: String(e.message || e).slice(0, 300) }; });
         return json(res, 202, { ok: true, accepted: true });
       }
+      if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
       if (what === 'llm') {
         const r = await generateJson({ system: 'Ты — тестовый ассистент. Отвечай JSON.', user: 'Верни JSON {"ok":true,"note":"pong"}', maxTokens: 60, temperature: 0 });
         return json(res, 200, { result: r, llm: llmStatus() });
