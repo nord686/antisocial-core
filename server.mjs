@@ -10,6 +10,7 @@ import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent.mjs';
 import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill, practiceDue, readMotivation, readFrontier } from './lib/selflearn.mjs';
+import { runMemoryReview, compactLearning, metaStatus, metaBlockForSelfLearn, handoffBrief, memoryBrief, skillsBrief, computeMetrics, infraInsights, openExperiments, recallMemory } from './lib/metalearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus } from './lib/llm.mjs';
 import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve } from './lib/infra.mjs';
@@ -118,6 +119,7 @@ const server = http.createServer(async (req, res) => {
         pools: keypool.brief(),
         quotas: limitsBrief(),
         immunity: (() => { const im = immunityStatus(); return { total: im.total, active24h: im.active24h, rules: im.rules, at: im.at, brief: immunityBrief({ maxChars: 500 }) }; })(),
+        meta: (() => { const m = metaStatus(); return { memoryFacts: m.memory.facts, memoryReviews: m.memory.reviews, skills: m.skills.count, customSkills: m.skills.custom, experimentsOpen: m.experiments.open, metrics: m.metrics.last, lastCompact: m.meta.lastCompact }; })(),
         uptimeSec: Math.round((Date.now() - config.startedAt) / 1000),
         ready,
         running: isRunning(),
@@ -319,6 +321,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'knowledge') { const idx = await buildKnowledgeIndex({ force: !!body.force }); const q = String(body.q || '').trim(); const search = q ? await searchKnowledge(q, { k: Math.min(Number(body.k) || 4, 8) }) : null; return json(res, 200, { ok: true, index: idx, search }); }
       if (what === 'arena') return json(res, 200, await runArenaRound({ modelLimit: Number(body.models) || 2, taskLimit: Number(body.tasks) || 8, reset: !!body.reset }));
+      if (what === 'meta') {
+        const action = String(body.action || 'status');
+        if (action === 'compact') return json(res, 200, { ok: true, compact: compactLearning(), meta: metaStatus() });
+        if (action === 'memory' || action === 'review') return json(res, 200, await runMemoryReview({ force: true }));
+        if (action === 'recall') { const r = recallMemory(String(body.q || body.query || ''), { k: Math.min(Number(body.k) || 6, 10) }); return json(res, 200, { ok: true, results: r }); }
+        return json(res, 200, { ok: true, meta: metaStatus(), memory: memoryBrief({ maxChars: 1600 }), skills: skillsBrief({ maxChars: 1200 }), handoff: handoffBrief({ maxChars: 1800 }), experiments: openExperiments(), metrics: computeMetrics({ persist: false }), infra: infraInsights(), block: metaBlockForSelfLearn() });
+      }
       if (what === 'growth') { const a = arenaStatus(); const k = knowledgeBrief(); const recent = readText('remote/learning/growth.jsonl', 40000).trim().split('\n').slice(-5).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); return json(res, 200, { ok: true, selfLearn: selfLearnInfo(), knowledge: k, arena: { rounds: a.rounds, at: a.at, top: a.top, ranking: a.ranking.slice(0, 8) }, growth: recent, motivation: { ...selfLearnInfo().motivation, text: readMotivation(1600).text }, frontier: readFrontier(1600), infra: infraBrief(), immunity: immunityStatus(), immunityBrief: immunityBrief({ maxChars: 900 }) }); }
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
       if (what === 'substack_draft_test') {
