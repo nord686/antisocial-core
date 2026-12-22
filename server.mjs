@@ -16,7 +16,7 @@ import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
 import { webRun } from './lib/webtool.mjs';
 import { clearSiteState, loadCookies } from './lib/browser.mjs';
-import { substackProfile } from './lib/substack.mjs';
+import { substackProfile, substackCreateDraft, substackDeleteDraft } from './lib/substack.mjs';
 import { redditMe } from './lib/reddit.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
@@ -259,6 +259,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
+      if (what === 'substack_draft_test') {
+        const c = await substackCreateDraft({ title: '[core test] ' + new Date().toISOString(), subtitle: 'temporary test draft', body: '<p>test draft created by core; deleting.</p>' });
+        if (!c.ok) return json(res, 200, { ok: false, step: 'create', create: c });
+        const d = c.id ? await substackDeleteDraft({ draft_id: c.id }) : { ok: false, error: 'нет id' };
+        return json(res, 200, { ok: !!(c.ok && d.ok), created: c.id, deleted: d });
+      }
       if (what === 'reddit_me') { const r = await redditMe(); if (r && r.modhash) delete r.modhash; return json(res, 200, r); }
       if (what === 'llm') {
         const r = await generateJson({ system: 'Ты — тестовый ассистент. Отвечай JSON.', user: 'Верни JSON {"ok":true,"note":"pong"}', maxTokens: 60, temperature: 0 });
