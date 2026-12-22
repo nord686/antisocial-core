@@ -13,6 +13,8 @@ import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSk
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus } from './lib/llm.mjs';
 import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve } from './lib/infra.mjs';
+import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief } from './lib/knowledge.mjs';
+import { arenaStatus, runArenaRound, isArenaRunning } from './lib/arena.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
@@ -297,6 +299,9 @@ const server = http.createServer(async (req, res) => {
       if (what === 'infra') return json(res, 200, await runInfraMaintenance({ force: true, reason: 'admin-test' }));
       if (what === 'reserve_wake') return json(res, 200, await wakeReserve());
       if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
+      if (what === 'knowledge') { const idx = await buildKnowledgeIndex({ force: !!body.force }); const q = String(body.q || '').trim(); const search = q ? await searchKnowledge(q, { k: Math.min(Number(body.k) || 4, 8) }) : null; return json(res, 200, { ok: true, index: idx, search }); }
+      if (what === 'arena') return json(res, 200, await runArenaRound({ modelLimit: Number(body.models) || 2, taskLimit: Number(body.tasks) || 8, reset: !!body.reset }));
+      if (what === 'growth') { const a = arenaStatus(); const k = knowledgeBrief(); return json(res, 200, { ok: true, selfLearn: selfLearnInfo(), knowledge: k, arena: { rounds: a.rounds, at: a.at, top: a.top, ranking: a.ranking.slice(0, 8) }, infra: infraBrief() }); }
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
       if (what === 'substack_draft_test') {
         const c = await substackCreateDraft({ title: '[core test] ' + new Date().toISOString(), subtitle: 'temporary test draft', body: '<p>test draft created by core; deleting.</p>' });
@@ -411,6 +416,15 @@ server.listen(port, '0.0.0.0', async () => {
   setInterval(() => {
     runInfraMaintenance({ reason: 'timer' }).catch((e) => console.error('infra timer error', e.message));
     refreshModelCatalog().catch(() => {});
+    // Free-model arena: one small round (~3h throttle) while the core is idle.
+    try {
+      const a = arenaStatus();
+      const everyMin = Math.max(60, Number(process.env.ARENA_EVERY_MIN || 180));
+      const due = !a.at || Date.now() - Date.parse(a.at) >= everyMin * 60_000;
+      if (due && !isArenaRunning() && !isRunning() && !isSelfLearning()) {
+        runArenaRound({ modelLimit: 2, taskLimit: 8 }).catch((e) => console.error('arena error', e.message));
+      }
+    } catch (e) { console.error('arena due error', e.message); }
   }, 5 * 60_000);
   // Internal self-learning timer: no extra process; worker cron also keeps the service awake.
   if (config.testMode && config.selfLearnEnabled) {
