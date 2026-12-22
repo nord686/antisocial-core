@@ -17,6 +17,7 @@ import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief, embedTexts } from
 import * as keypool from './lib/keypool.mjs';
 import { provisionAction, provisionStatus } from './lib/provision.mjs';
 import { limitsBrief } from './lib/limits.mjs';
+import { learnFromLimits, immunityStatus, immunityBrief } from './lib/immunity.mjs';
 import { arenaStatus, runArenaRound, isArenaRunning } from './lib/arena.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
@@ -76,6 +77,7 @@ async function init() {
     if (restored && restored.restored) console.log('restored critical files from KV backup:', restored.restored);
   } catch (e) { console.error('kv restore error', e.message); }
   try { await keypool.refreshKeyPools({ force: true }); } catch (e) { console.error('keypool init error', e.message); }
+  try { learnFromLimits(); } catch (e) { console.error('immunity init error', e.message); }
   try { ensureCoreSkill(); } catch (e) { console.error('self skill init error', e.message); }
   try {
     const local = path.join(config.secretsDir, 'cookies');
@@ -115,6 +117,7 @@ const server = http.createServer(async (req, res) => {
         infra: infraBrief(),
         pools: keypool.brief(),
         quotas: limitsBrief(),
+        immunity: (() => { const im = immunityStatus(); return { total: im.total, active24h: im.active24h, rules: im.rules, at: im.at, brief: immunityBrief({ maxChars: 500 }) }; })(),
         uptimeSec: Math.round((Date.now() - config.startedAt) / 1000),
         ready,
         running: isRunning(),
@@ -307,7 +310,8 @@ const server = http.createServer(async (req, res) => {
       if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
       if (what === 'provision') return json(res, 200, await provisionAction(body));
       if (what === 'provision_status') return json(res, 200, provisionStatus());
-      if (what === 'limits') return json(res, 200, { ok: true, limits: limitsBrief(), pools: keypool.brief() });
+      if (what === 'limits') return json(res, 200, { ok: true, limits: limitsBrief(), pools: keypool.brief(), immunity: immunityStatus() });
+      if (what === 'immunity') { const learned = learnFromLimits(); return json(res, 200, { ok: true, learned, immunity: immunityStatus(), brief: immunityBrief({ maxChars: 1400 }) }); }
       if (what === 'embed') {
         const t0 = Date.now();
         const r = await embedTexts([String(body.text || 'проверка эмбеддингов ядра'), 'второй текст для проверки']);
@@ -315,7 +319,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'knowledge') { const idx = await buildKnowledgeIndex({ force: !!body.force }); const q = String(body.q || '').trim(); const search = q ? await searchKnowledge(q, { k: Math.min(Number(body.k) || 4, 8) }) : null; return json(res, 200, { ok: true, index: idx, search }); }
       if (what === 'arena') return json(res, 200, await runArenaRound({ modelLimit: Number(body.models) || 2, taskLimit: Number(body.tasks) || 8, reset: !!body.reset }));
-      if (what === 'growth') { const a = arenaStatus(); const k = knowledgeBrief(); const recent = readText('remote/learning/growth.jsonl', 40000).trim().split('\n').slice(-5).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); return json(res, 200, { ok: true, selfLearn: selfLearnInfo(), knowledge: k, arena: { rounds: a.rounds, at: a.at, top: a.top, ranking: a.ranking.slice(0, 8) }, growth: recent, motivation: { ...selfLearnInfo().motivation, text: readMotivation(1600).text }, frontier: readFrontier(1600), infra: infraBrief() }); }
+      if (what === 'growth') { const a = arenaStatus(); const k = knowledgeBrief(); const recent = readText('remote/learning/growth.jsonl', 40000).trim().split('\n').slice(-5).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); return json(res, 200, { ok: true, selfLearn: selfLearnInfo(), knowledge: k, arena: { rounds: a.rounds, at: a.at, top: a.top, ranking: a.ranking.slice(0, 8) }, growth: recent, motivation: { ...selfLearnInfo().motivation, text: readMotivation(1600).text }, frontier: readFrontier(1600), infra: infraBrief(), immunity: immunityStatus(), immunityBrief: immunityBrief({ maxChars: 900 }) }); }
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
       if (what === 'substack_draft_test') {
         const c = await substackCreateDraft({ title: '[core test] ' + new Date().toISOString(), subtitle: 'temporary test draft', body: '<p>test draft created by core; deleting.</p>' });
@@ -431,6 +435,7 @@ server.listen(port, '0.0.0.0', async () => {
     runInfraMaintenance({ reason: 'timer' }).catch((e) => console.error('infra timer error', e.message));
     refreshModelCatalog().catch(() => {});
     keypool.refreshKeyPools({ maxAgeMs: 5 * 60_000 }).catch((e) => console.error('keypool refresh error', e.message));
+    learnFromLimits();
     // Free-model arena: one small round (~3h throttle) while the core is idle.
     try {
       const a = arenaStatus();
