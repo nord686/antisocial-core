@@ -9,7 +9,7 @@ import { WS, appendText, readJson } from './lib/fsutil.mjs';
 import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent.mjs';
-import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill } from './lib/selflearn.mjs';
+import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill, practiceDue } from './lib/selflearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson, llmProbe } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
@@ -112,7 +112,8 @@ const server = http.createServer(async (req, res) => {
       const body = await parseJsonBody(req);
       const force = !!body.force || u.pathname === '/admin/tick' || u.searchParams.get('force') === '1';
       const dryRun = !!body.dryRun;
-      const wantSelfLearn = body.selfLearn === true || (u.pathname === '/tick' && !force && config.testMode && config.selfLearnEnabled && selfLearnDue(readJson('remote/state.json', null)));
+      const routeState = readJson('remote/state.json', null);
+      const wantSelfLearn = body.selfLearn === true || (u.pathname === '/tick' && !force && selfLearnDue(routeState));
       if (wantSelfLearn && !isRunning() && !isSelfLearning()) {
         if (u.searchParams.get('wait') === '1') {
           const out = await runSelfLearn({ force: body.selfLearn === true });
@@ -120,6 +121,15 @@ const server = http.createServer(async (req, res) => {
         }
         runSelfLearn({ force: body.selfLearn === true }).catch((e) => console.error('selflearn error', e.message));
         return json(res, 202, { ok: true, accepted: true, mode: 'selflearn' });
+      }
+      const wantPractice = u.pathname === '/tick' && !force && !wantSelfLearn && practiceDue(routeState);
+      if (wantPractice && !isRunning() && !isSelfLearning()) {
+        if (u.searchParams.get('wait') === '1') {
+          const out = await runTick({ force: true, reason: 'test-practice', dryRun: true });
+          return json(res, 200, out);
+        }
+        runTick({ force: true, reason: 'test-practice', dryRun: true }).catch((e) => console.error('practice tick error', e.message));
+        return json(res, 202, { ok: true, accepted: true, mode: 'test-practice' });
       }
       if (u.searchParams.get('wait') === '1') {
         const out = await runTick({ force, reason: u.pathname, dryRun });
@@ -389,6 +399,7 @@ server.listen(port, '0.0.0.0', async () => {
         if (isRunning() || isSelfLearning()) return;
         const state = readJson('remote/state.json', null);
         if (selfLearnDue(state)) await runSelfLearn();
+        else if (practiceDue(state)) await runTick({ force: true, reason: 'test-practice', dryRun: true });
       } catch (e) { console.error('selflearn interval error', e.message); }
     }, 60_000);
   }
