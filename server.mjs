@@ -15,7 +15,7 @@ import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searc
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
 import { webRun } from './lib/webtool.mjs';
-import { clearSiteState } from './lib/browser.mjs';
+import { clearSiteState, loadCookies } from './lib/browser.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igLike, igComment } from './lib/instagram.mjs';
@@ -280,6 +280,22 @@ const server = http.createServer(async (req, res) => {
       if (what === 'ig_follow') return json(res, 200, await withBrowser((b) => igFollow(b, { username: String(body.username || '') })));
       if (what === 'ig_like') return json(res, 200, await withBrowser((b) => igLike(b, { url: String(body.url || '') })));
       if (what === 'ig_comment') return json(res, 200, await withBrowser((b) => igComment(b, { url: String(body.url || ''), text: String(body.text || '') })));
+      if (what === 'http_probe') {
+        const url = String(body.url || '');
+        if (!/^https?:\/\//i.test(url)) return json(res, 400, { ok: false, error: 'bad url' });
+        const headers = { 'user-agent': String(body.userAgent || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'), ...(body.headers && typeof body.headers === 'object' ? body.headers : {}) };
+        if (body.cookieDomain) {
+          const cks = await loadCookies(String(body.cookieDomain));
+          if (cks.length) headers.cookie = cks.map((c) => `${c.name}=${c.value}`).join('; ');
+        }
+        try {
+          const r = await fetch(url, { method: String(body.method || 'GET').toUpperCase(), headers, body: body.body !== undefined ? (typeof body.body === 'string' ? body.body : JSON.stringify(body.body)) : undefined, redirect: 'follow', signal: AbortSignal.timeout(30000) });
+          const text = await r.text();
+          return json(res, 200, { ok: true, status: r.status, url: r.url, contentType: r.headers.get('content-type') || '', body: text.slice(0, 6000) });
+        } catch (e) {
+          return json(res, 200, { ok: false, error: String(e.message || e).slice(0, 300) });
+        }
+      }
       if (what === 'web_run') {
         const out = await webRun({ site: String(body.site || 'generic'), actions: Array.isArray(body.actions) ? body.actions : [], startUrl: String(body.startUrl || ''), textLimit: Number(body.textLimit) || 2200, persist: body.persist !== false, userAgent: String(body.userAgent || body.ua || '') || undefined });
         return json(res, 200, out);
