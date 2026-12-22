@@ -9,6 +9,8 @@ Remote, always-on continuation of the **Anti Social** bot (Andy Moro / @street.c
 | **Render web service** `antisocial-core` | https://antisocial-core.onrender.com (Render free 512 MB, Frankfurt, Docker + Playwright Chromium) | Autonomous loop: research, drafts, handoff queue, site edits + Surge deploy, report, Gmail via bridge, Instagram UI actions, device heartbeat. |
 | **Cloudflare Worker** `antisocial-autopilot` | https://antisocial-autopilot.nord686.workers.dev | Cron `*/5 * * * *` → wakes/pings Render core and POSTs `/tick`; KV stores device heartbeat, cookie/state backups. |
 | **State repo** `nord686/antisocial-state` (private) | GitHub | Shared workspace (`mission.md`, `next_action.md`, `pipeline/`, `content/`, `site/`, `skills/` + `remote/` owned by core). Both device and core commit/push. |
+| **Reserve vault** `nord686/antisocial-vault` (private, auto-provisioned) | GitHub | `lib/infra.mjs` uploads compact critical-state snapshots (US + KV); when state workspace grows past `INFRA_SHARD_MB` per shard, a new private vault repo (`antisocial-vault-2`, …) is created automatically. |
+| **Cold standby Render** `antisocial-core-reserve` (free, autoDeploy off) | https://antisocial-core-reserve.onrender.com | Auto-provisioned sleeping copy with cloned env; wakes on its first HTTP request (e.g. `POST /tick` with `CORE_SECRET`). Uses free hours only while awake. |
 | **Device** (Anti Social bot) | FishPocket app | Runs when online; still owns platforms without a server session (Substack, Behance, Reddit, 500px, form submissions) and posts on Instagram (owner-only rule). Calls `tools/remote_sync.sh` and reads `remote/`. |
 
 ### Modes
@@ -35,7 +37,7 @@ Remote, always-on continuation of the **Anti Social** bot (Andy Moro / @street.c
   - `ig_like` — like a post (`url`).
   - `ig_comment` — short meaningful comment (`url`, `text`, no links).
 - Daily quotas enforced in code: like 30, comment 6, follow 15, DM replies 12, new DM 8.
-- **Standing rules**: never publish posts/Reels/Stories (only Andy), never change profile/bio/password/security, never delete content; stop and report on captcha/limit/security challenge.
+- **Standing rules**: never publish posts/Reels/Stories (only Andy), never change profile/bio/password/security, never delete content; act strictly human-like to avoid spam lists/blocks; captcha and other blockers may be bypassed; on a platform daily limit pause and report.
 - Interactive login control API: `POST /admin/login {what:"instagram"}` (async job, `maxWaitMs` up to 900000), `GET /admin/login/status`, `POST /admin/login/action {action:"click"|"code"|"autoEmail"|"stop", value}`.
 
 ### Flickr / Pinterest
@@ -54,9 +56,9 @@ Remote, always-on continuation of the **Anti Social** bot (Andy Moro / @street.c
 
 Names only — values live in the Render dashboard / env API:
 
-`GEMINI_API_KEY`, `GROQ_API_KEY` (free LLM: Gemini 3.5 Flash Lite → Groq GPT-OSS-120B fallback), `GITHUB_TOKEN`, `STATE_REPO`, `CORE_SECRET`, `SYNC_SECRET`, `WORKER_URL`, `WORKER_SECRET`, `SURGE_NETRC_B64`, `SURGE_DOMAIN`, `INDEXNOW_KEY`, `GEMINI_MODEL`, `GROQ_MODEL`, `MIN_INTERVAL_DAY`, `MIN_INTERVAL_NIGHT`, `DEVICE_FRESH_MINUTES`, `ALLOW_GMAIL_SEND`, `MAX_GMAIL_SENDS_PER_DAY`, `MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `INSTAGRAM_USERNAME`, `INSTAGRAM_PASSWORD`, `FLICKR_EMAIL`, `FLICKR_PASSWORD`, `PINTEREST_EMAIL`, `PINTEREST_PASSWORD`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`. Optional model overrides: `LLM_CHAIN`, `GEMINI_MODELS`, `CEREBRAS_MODELS`, `OPENROUTER_MODELS`, `GROQ_MODELS`.
+`GEMINI_API_KEY`, `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`, `COHERE_API_KEY` (free trial workspace), `CF_WORKERS_AI_TOKEN` + `CF_ACCOUNT_ID` (Cloudflare Workers AI, Workers Free plan models only), `GITHUB_TOKEN`, `STATE_REPO`, `CORE_SECRET`, `SYNC_SECRET`, `WORKER_URL`, `WORKER_SECRET`, `SURGE_NETRC_B64`, `SURGE_DOMAIN`, `INDEXNOW_KEY`, `GEMINI_MODEL`, `GROQ_MODEL`, `MIN_INTERVAL_DAY`, `MIN_INTERVAL_NIGHT`, `DEVICE_FRESH_MINUTES`, `ALLOW_GMAIL_SEND`, `MAX_GMAIL_SENDS_PER_DAY`, `MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `INSTAGRAM_USERNAME`, `INSTAGRAM_PASSWORD`, `FLICKR_EMAIL`, `FLICKR_PASSWORD`, `PINTEREST_EMAIL`, `PINTEREST_PASSWORD`, `RENDER_API_TOKEN` (auto-provision cold standby), `VAULT_REPO` (default `antisocial-vault`), `RESERVE_SERVICE_NAME`, `INFRA_SHARD_MB` (default 350), `INFRA_EVERY_MIN` (default 360). Optional model overrides: `LLM_CHAIN`, `GEMINI_MODELS`, `CEREBRAS_MODELS`, `OPENROUTER_MODELS`, `GROQ_MODELS`, `CLOUDFLARE_MODELS`, `COHERE_MODELS`.
 
-LLM usage is free-only: Gemini 3.5 Flash Lite (free tier) with automatic fallback to Groq `openai/gpt-oss-120b`. No paid providers or models.
+LLM usage is free-only. Chain (22.12.2026, 48 free slots): Gemini (`gemini-4-hydrogen`, `gemini-4-helium`, 3.1/3.5/3.7/3.8 Flash free tiers) → Cerebras free → Cloudflare Workers AI free-plan models (`@cf/openai/gpt-oss-120b`, `@cf/qwen/qwen3.8-27b`, `llama-3.3-70b`, `glm-4.7-flash`, Gemma 4, Mistral Small 3.1, Aya/Sea-Lion, Llama 3.1 8B) → Cohere trial (`command-a-reasoning-08-2025`, `command-a-03-2025`, `command-r-plus`, `command-r7b`, `aya-expanse`) → OpenRouter `:free` (curated + auto-discovery from the live `/models` catalog, refreshed every 6h) → Groq free. No paid providers/models; paid-plan blocks (Mistral 402, HuggingFace 402, Cloudflare non-free 403) are excluded/backed off.
 
 ## Memory notes (Render free 512 MB)
 
@@ -77,7 +79,15 @@ Playwright Chromium can OOM a 512 MB instance if run naively. The browser is mem
 - `POST /admin/login` (auth) — async login job for `flickr|pinterest|instagram`; `{"wait":true}` blocks.
 - `GET /admin/login/status` (auth) — job snapshot/result (twofa, snapshot text, codeResult…).
 - `POST /admin/login/action` (auth) — `click`, `code`, `autoEmail`, `stop` for interactive 2FA.
-- `POST /admin/test` (auth) — diagnostics: `gmail`/`mail_ping`/`mail_inbox`/`mail_send`, `ig_scan`, `ig_profile`, `ig_notifications`, `ig_inbox`, `ig_dm_reply` (supports `dryRun`), `ig_dm_send` (dryRun), `ig_follow`, `ig_like`, `ig_comment`, `probe_sites`, `probe_env`, `probe_net`, `page_probe`, `live`, `llm`, `research`, `send`.
+- `POST /admin/test` (auth) — diagnostics: `gmail`/`mail_ping`/`mail_inbox`/`mail_send`, `ig_scan`, `ig_profile`, `ig_notifications`, `ig_inbox`, `ig_dm_reply` (supports `dryRun`), `ig_dm_send` (dryRun), `ig_follow`, `ig_like`, `ig_comment`, `probe_sites`, `probe_env`, `probe_net`, `page_probe`, `live`, `llm`, `llm_probe`, `catalog`, `infra`, `reserve_wake`, `research`, `send`.
+
+## Reserve infrastructure (22.12.2026)
+
+- `lib/infra.mjs` runs inside the existing Render process (startup + 5-min check, work throttled to `INFRA_EVERY_MIN`). State: `remote/infra/status.json`, `remote/infra/vaults.json` (committed to the state repo).
+- **Snapshots**: every run builds a compact gzip snapshot of critical text state (`remote/state.json`, learning journal/lessons, memory, skill, infra metadata; ≤ 1.8 MB base64) and writes `backup:core:latest` + `backup:core:YYYYMMDD` to the existing Worker KV, plus `snapshots/core-<ts>.json.gz.b64` to the active private vault repo (last 12 kept). On boot, if `remote/state.json` is missing, critical files are restored from KV.
+- **Auto-growing storage**: if the state workspace exceeds `INFRA_SHARD_MB` × shard count (currently 350 MB/shard), a new private repo `antisocial-vault-N` is created via GitHub API and becomes active for new snapshots. No files are deleted; extra capacity is added on demand.
+- **Cold standby**: `ensureReserve()` creates a Render free web service `antisocial-core-reserve` (same repo/branch, cloned env, `autoDeploy: no` so pushes don't consume free hours) once `RENDER_API_TOKEN` is set. It sleeps at zero hour cost until woken by an HTTP request (`POST {reserveUrl}/tick` with `CORE_SECRET`, exposed as `POST /admin/test {"what":"reserve_wake"}`). Render free workspace hours are shared (750 h/mo; main uses most), so automatic failover wake needs an external scheduler (Worker cron or GitHub Actions) with write access — currently the Worker script and workflow scope are not editable with existing tokens; wake is one API call.
+- `GET /health` shows `infra` brief; `GET /status` shows full `infra`; force a run with `POST /admin/test {"what":"infra"}`.
 - `POST /admin/kvtest`, `GET /admin/sysinfo` — KV write/read check and memory diagnostics.
 
 ## Device scripts (in `smm/tools/`)
