@@ -10,7 +10,7 @@ import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
-import { llmStatus, generateJson } from './lib/llm.mjs';
+import { llmStatus, generateJson, llmProbe } from './lib/llm.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
