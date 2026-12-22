@@ -59,6 +59,7 @@ async function parseJsonBody(req) {
 }
 
 let ready = false;
+let initPromise = null;
 let lastTestResult = null;
 let loginJob = null;
 async function init() {
@@ -92,6 +93,7 @@ async function init() {
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://localhost');
   try {
+    if (u.pathname !== '/health' && initPromise) await initPromise.catch(() => {});
     if (u.pathname === '/health') {
       return json(res, 200, {
         ok: true,
@@ -391,7 +393,8 @@ const server = http.createServer(async (req, res) => {
 const port = Number(process.env.PORT || 10000);
 server.listen(port, '0.0.0.0', async () => {
   console.log(`antisocial-core listening on ${port}`);
-  await init();
+  initPromise = init();
+  try { await initPromise; } catch (e) { console.error('init failed', e.message); }
   // Internal self-learning timer: no extra process; worker cron also keeps the service awake.
   if (config.testMode && config.selfLearnEnabled) {
     setInterval(async () => {
