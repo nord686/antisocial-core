@@ -94,7 +94,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         ok: true,
         service: 'antisocial-core',
-        version: '0.2.0',
+        version: '0.2.1',
+        testMode: config.testMode,
         uptimeSec: Math.round((Date.now() - config.startedAt) / 1000),
         ready,
         running: isRunning(),
@@ -125,6 +126,7 @@ const server = http.createServer(async (req, res) => {
       const state = readJson('remote/state.json', null);
       return json(res, 200, {
         ok: true,
+        testMode: config.testMode,
         running: isRunning(),
         deviceOnline: await deviceOnline(),
         lastResult: getLastResult(),
