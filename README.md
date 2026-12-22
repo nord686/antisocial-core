@@ -54,7 +54,7 @@ Remote, always-on continuation of the **Anti Social** bot (Andy Moro / @street.c
 
 Names only — values live in the Render dashboard / env API:
 
-`GEMINI_API_KEY`, `GROQ_API_KEY` (free LLM: Gemini 3.5 Flash Lite → Groq GPT-OSS-120B fallback), `GITHUB_TOKEN`, `STATE_REPO`, `CORE_SECRET`, `SYNC_SECRET`, `WORKER_URL`, `WORKER_SECRET`, `SURGE_NETRC_B64`, `SURGE_DOMAIN`, `INDEXNOW_KEY`, `GEMINI_MODEL`, `GROQ_MODEL`, `MIN_INTERVAL_DAY`, `MIN_INTERVAL_NIGHT`, `DEVICE_FRESH_MINUTES`, `ALLOW_GMAIL_SEND`, `MAX_GMAIL_SENDS_PER_DAY`, `MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `INSTAGRAM_USERNAME`, `INSTAGRAM_PASSWORD`, `FLICKR_EMAIL`, `FLICKR_PASSWORD`, `PINTEREST_EMAIL`, `PINTEREST_PASSWORD`.
+`GEMINI_API_KEY`, `GROQ_API_KEY` (free LLM: Gemini 3.5 Flash Lite → Groq GPT-OSS-120B fallback), `GITHUB_TOKEN`, `STATE_REPO`, `CORE_SECRET`, `SYNC_SECRET`, `WORKER_URL`, `WORKER_SECRET`, `SURGE_NETRC_B64`, `SURGE_DOMAIN`, `INDEXNOW_KEY`, `GEMINI_MODEL`, `GROQ_MODEL`, `MIN_INTERVAL_DAY`, `MIN_INTERVAL_NIGHT`, `DEVICE_FRESH_MINUTES`, `ALLOW_GMAIL_SEND`, `MAX_GMAIL_SENDS_PER_DAY`, `MAIL_BRIDGE_URL`, `MAIL_BRIDGE_TOKEN`, `INSTAGRAM_USERNAME`, `INSTAGRAM_PASSWORD`, `FLICKR_EMAIL`, `FLICKR_PASSWORD`, `PINTEREST_EMAIL`, `PINTEREST_PASSWORD`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY`. Optional model overrides: `LLM_CHAIN`, `GEMINI_MODELS`, `CEREBRAS_MODELS`, `OPENROUTER_MODELS`, `GROQ_MODELS`.
 
 LLM usage is free-only: Gemini 3.5 Flash Lite (free tier) with automatic fallback to Groq `openai/gpt-oss-120b`. No paid providers or models.
 
@@ -116,3 +116,12 @@ Playwright Chromium can OOM a 512 MB instance if run naively. The browser is mem
 - **Ограничение egress:** Render-IP блокируется Cloudflare/антиботом части площадок; обход не делается. Для таких сайтов ядро оставляет handoff с точной причиной. Если появится рабочая сессия/логин или площадка откроет доступ — `browser` сразу заработает без изменений кода.
 - **Память и скилл:** `skills/street-photo-smm/SKILL.md` подтягивается из state-репо при каждом тике (`git pull`), т.е. совпадает с устройством. `remote/memory/shared.md` — общая память: ядро дописывает факты через `remember`, Anti Social дублирует туда новые `bot_remember`-факты (правило добавлено в `mission.md`).
 - **Следующий шаг для площадок с блоком IP:** рабочая сессия (cookies/storageState с устройства после свежего входа) или иной egress; пока — handoff.
+
+
+## v4 (22.12.2026): расширенная бесплатная модельная цепочка, порог 20 минут, свежие сессии
+
+- **Модели (все бесплатные):** цепочка теперь чередует провайдеров: Gemini 4 Hydrogen → OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Gemini 3.5 Flash → Cerebras `qwen-3.8-27b` → OpenRouter `nvidia/nemotron-3.5-super-vl:free` → Cerebras `gpt-oss-120b` → OpenRouter `recursive/flint-v1.1:free` → Gemini 3.8 Flash → OpenRouter `nvidia/nemotron-3.5-lightning:free` → Gemini 3.5 Flash Lite → Gemini 3.1 Flash Lite → Groq `qwen/qwen3.8-27b` → Groq `openai/gpt-oss-120b`. Каждый слот с индивидуальным бэкоффом; `LLM_CHAIN`/`*_MODELS` позволяют переопределить порядок без правки кода. Проверка: `POST /admin/test {"what":"llm_probe"}`.
+- **Ключи:** добавлены `CEREBRAS_API_KEY` (из бесплатного ключа Cerebras) и `OPENROUTER_API_KEY` (аккаунт/ключ получен через браузер устройства, т.к. Render-IP не допускается к регистрации). Оба бесплатные; платные модели не используются.
+- **Порог оффлайна:** `DEVICE_FRESH_MINUTES=20`, `MIN_INTERVAL_NIGHT=20` — ядро берёт работу, если Anti Social оффлайн/остановлен более 20 минут (проверка каждые ~5 минут по cron). Значения по умолчанию в коде тоже 20.
+- **Сессии:** Anti Social выгружает свежие cookies в KV (12 доменов) и сохраняет их в `.remote/cookies/`; ядро при загрузке новых cookies сбрасывает устаревшее состояние сайта. Instagram/Google/Substack/Reddit/Cara/Medium/YouTube-сессии, привязанные к устройству, сервер всё равно не принимает (страница входа/Cloudflare/403) — для них нужен серверный вход; Instagram-вход по паролю доходит до 2FA (нужен код), 500px упирается в reCAPTCHA. Flickr/Pinterest восстанавливаются серверным логином по паролю.
+- **Поведение агента:** при истёкшей сессии не выдумывает «запрет по правилам», а пробует свежие cookies/инструмент; если не вышло — фиксирует handoff с точной причиной, не обходя проверки.
