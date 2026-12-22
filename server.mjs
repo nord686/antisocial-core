@@ -9,7 +9,7 @@ import { WS, appendText, readJson, readText } from './lib/fsutil.mjs';
 import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
 import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent.mjs';
-import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill, practiceDue } from './lib/selflearn.mjs';
+import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill, practiceDue, readMotivation, readFrontier } from './lib/selflearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus } from './lib/llm.mjs';
 import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve } from './lib/infra.mjs';
@@ -301,7 +301,7 @@ const server = http.createServer(async (req, res) => {
       if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
       if (what === 'knowledge') { const idx = await buildKnowledgeIndex({ force: !!body.force }); const q = String(body.q || '').trim(); const search = q ? await searchKnowledge(q, { k: Math.min(Number(body.k) || 4, 8) }) : null; return json(res, 200, { ok: true, index: idx, search }); }
       if (what === 'arena') return json(res, 200, await runArenaRound({ modelLimit: Number(body.models) || 2, taskLimit: Number(body.tasks) || 8, reset: !!body.reset }));
-      if (what === 'growth') { const a = arenaStatus(); const k = knowledgeBrief(); const recent = readText('remote/learning/growth.jsonl', 40000).trim().split('\n').slice(-5).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); return json(res, 200, { ok: true, selfLearn: selfLearnInfo(), knowledge: k, arena: { rounds: a.rounds, at: a.at, top: a.top, ranking: a.ranking.slice(0, 8) }, growth: recent, infra: infraBrief() }); }
+      if (what === 'growth') { const a = arenaStatus(); const k = knowledgeBrief(); const recent = readText('remote/learning/growth.jsonl', 40000).trim().split('\n').slice(-5).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); return json(res, 200, { ok: true, selfLearn: selfLearnInfo(), knowledge: k, arena: { rounds: a.rounds, at: a.at, top: a.top, ranking: a.ranking.slice(0, 8) }, growth: recent, motivation: { ...selfLearnInfo().motivation, text: readMotivation(1600).text }, frontier: readFrontier(1600), infra: infraBrief() }); }
       if (what === 'substack_profile') return json(res, 200, await substackProfile());
       if (what === 'substack_draft_test') {
         const c = await substackCreateDraft({ title: '[core test] ' + new Date().toISOString(), subtitle: 'temporary test draft', body: '<p>test draft created by core; deleting.</p>' });
