@@ -13,7 +13,10 @@ import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSk
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus } from './lib/llm.mjs';
 import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve } from './lib/infra.mjs';
-import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief } from './lib/knowledge.mjs';
+import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief, embedTexts } from './lib/knowledge.mjs';
+import * as keypool from './lib/keypool.mjs';
+import { provisionAction, provisionStatus } from './lib/provision.mjs';
+import { limitsBrief } from './lib/limits.mjs';
 import { arenaStatus, runArenaRound, isArenaRunning } from './lib/arena.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
@@ -72,6 +75,7 @@ async function init() {
     const restored = await restoreCriticalFromKv();
     if (restored && restored.restored) console.log('restored critical files from KV backup:', restored.restored);
   } catch (e) { console.error('kv restore error', e.message); }
+  try { await keypool.refreshKeyPools({ force: true }); } catch (e) { console.error('keypool init error', e.message); }
   try { ensureCoreSkill(); } catch (e) { console.error('self skill init error', e.message); }
   try {
     const local = path.join(config.secretsDir, 'cookies');
@@ -109,6 +113,8 @@ const server = http.createServer(async (req, res) => {
         testMode: config.testMode,
         selfLearn: selfLearnInfo(),
         infra: infraBrief(),
+        pools: keypool.brief(),
+        quotas: limitsBrief(),
         uptimeSec: Math.round((Date.now() - config.startedAt) / 1000),
         ready,
         running: isRunning(),
@@ -299,6 +305,14 @@ const server = http.createServer(async (req, res) => {
       if (what === 'infra') return json(res, 200, await runInfraMaintenance({ force: true, reason: 'admin-test' }));
       if (what === 'reserve_wake') return json(res, 200, await wakeReserve());
       if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
+      if (what === 'provision') return json(res, 200, await provisionAction(body));
+      if (what === 'provision_status') return json(res, 200, provisionStatus());
+      if (what === 'limits') return json(res, 200, { ok: true, limits: limitsBrief(), pools: keypool.brief() });
+      if (what === 'embed') {
+        const t0 = Date.now();
+        const r = await embedTexts([String(body.text || 'проверка эмбеддингов ядра'), 'второй текст для проверки']);
+        return json(res, 200, { ok: !!r.ok, provider: r.provider || null, model: r.model || null, dims: r.vectors && r.vectors[0] ? r.vectors[0].length : 0, n: r.vectors ? r.vectors.length : 0, ms: Date.now() - t0, error: r.error || null, embedState: readJson('remote/learning/knowledge/embed-state.json', null) });
+      }
       if (what === 'knowledge') { const idx = await buildKnowledgeIndex({ force: !!body.force }); const q = String(body.q || '').trim(); const search = q ? await searchKnowledge(q, { k: Math.min(Number(body.k) || 4, 8) }) : null; return json(res, 200, { ok: true, index: idx, search }); }
       if (what === 'arena') return json(res, 200, await runArenaRound({ modelLimit: Number(body.models) || 2, taskLimit: Number(body.tasks) || 8, reset: !!body.reset }));
       if (what === 'growth') { const a = arenaStatus(); const k = knowledgeBrief(); const recent = readText('remote/learning/growth.jsonl', 40000).trim().split('\n').slice(-5).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); return json(res, 200, { ok: true, selfLearn: selfLearnInfo(), knowledge: k, arena: { rounds: a.rounds, at: a.at, top: a.top, ranking: a.ranking.slice(0, 8) }, growth: recent, motivation: { ...selfLearnInfo().motivation, text: readMotivation(1600).text }, frontier: readFrontier(1600), infra: infraBrief() }); }
@@ -416,6 +430,7 @@ server.listen(port, '0.0.0.0', async () => {
   setInterval(() => {
     runInfraMaintenance({ reason: 'timer' }).catch((e) => console.error('infra timer error', e.message));
     refreshModelCatalog().catch(() => {});
+    keypool.refreshKeyPools({ maxAgeMs: 5 * 60_000 }).catch((e) => console.error('keypool refresh error', e.message));
     // Free-model arena: one small round (~3h throttle) while the core is idle.
     try {
       const a = arenaStatus();
