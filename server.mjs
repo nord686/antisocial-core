@@ -507,6 +507,71 @@ const server = http.createServer(async (req, res) => {
       return json(res, 400, { ok: false, error: 'unknown test' });
     }
 
+    if (req.method === 'POST' && (u.pathname === '/v1/chat/completions' || u.pathname === '/model/v1/chat/completions')) {
+      if (config.coreSecret && req.headers.authorization !== `Bearer ${config.coreSecret}`) return json(res, 401, { ok: false, error: 'unauthorized' });
+      const bodyText = await readBody(req, 4 * 1024 * 1024);
+      let body = {};
+      try { body = bodyText ? JSON.parse(bodyText) : {}; } catch { return json(res, 400, { ok: false, error: 'bad_json' }); }
+      const sysParts = [];
+      const lines = [];
+      const textOfBlocks = (c) => {
+        if (typeof c === 'string') return c;
+        if (!Array.isArray(c)) return '';
+        return c.map((b) => {
+          if (typeof b === 'string') return b;
+          if (b && b.type === 'text') return String(b.text || '');
+          if (b && b.type === 'tool-result') return `[tool result ${b.toolCallId || b.tool_call_id || ''}] ${textOfBlocks(b.content)}`;
+          if (b && b.type === 'tool-call') return `[tool call ${b.name || (b.function && b.function.name) || ''}(${typeof (b.arguments || (b.function && b.function.arguments)) === 'string' ? (b.arguments || b.function.arguments) : JSON.stringify(b.arguments || (b.function && b.function.arguments) || {})})]`;
+          return '';
+        }).filter(Boolean).join('\n');
+      };
+      for (const m of Array.isArray(body.messages) ? body.messages : []) {
+        const role = String((m && m.role) || 'user');
+        let text = textOfBlocks(m && m.content);
+        if (role === 'system') { if (text) sysParts.push(text); continue; }
+        if (role === 'assistant' && Array.isArray(m && m.tool_calls)) {
+          text += (text ? '\n' : '') + m.tool_calls.map((tc) => {
+            const fn = (tc && tc.function) || tc || {};
+            const arg = typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments || {});
+            return `[tool call ${fn.name || ''}(${arg})]`;
+          }).join('\n');
+        }
+        if (role === 'tool') text = `[tool result ${String((m && (m.tool_call_id || m.toolCallId)) || '')}] ${text}`;
+        if (text.trim()) lines.push(`${role.toUpperCase()}: ${text}`);
+      }
+      const tools = (Array.isArray(body.tools) ? body.tools : []).map((t) => {
+        const f = (t && t.function) || t || {};
+        return { name: String(f.name || ''), description: String(f.description || ''), parameters: f.parameters || { type: 'object', properties: {} } };
+      }).filter((t) => t.name);
+      const sysCore = 'Ты — «antisocial core»: модель-обёртка над автономным ядром Anti Social. Отвечай по существу и строго в формате JSON. Если нужен инструмент — вызови его через tool_calls; если задачe нужен ответ — верни его в content. Не выдумывай факты и не раскрывай секреты.';
+      const system = [sysParts.join('\n\n'), sysCore].filter(Boolean).join('\n\n');
+      const schema = tools.length
+        ? { type: 'object', properties: { content: { type: 'string' }, tool_calls: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, arguments_json: { type: 'string' } }, required: ['name', 'arguments_json'] } } }, required: ['content'] }
+        : { type: 'object', properties: { content: { type: 'string' } }, required: ['content'] };
+      const user = (lines.join('\n\n') || 'USER: (пусто)')
+        + (tools.length ? '\n\nДОСТУПНЫЕ ИНСТРУМЕНТЫ (JSON-схемы):\n' + JSON.stringify(tools).slice(0, 24000) + '\n\nЕсли нужен инструмент, верни {"content":"...","tool_calls":[{"name":"имя","arguments_json":"{...}"}]}; если инструменты не нужны — {"content":"ответ","tool_calls":[]}.' : '\n\nВерни строго JSON {"content":"ответ"}.')
+        + '\n\nНе превышай лимит и не повторяй один и тот же вызов.';
+      const maxTokens = Math.max(64, Math.min(Number(body.max_tokens) || 1024, 4096));
+      const temperature = Number.isFinite(Number(body.temperature)) ? Math.max(0, Math.min(1.2, Number(body.temperature))) : 0.3;
+      const r = await generateJson({ system, user: user.slice(0, 60000), maxTokens, temperature, schema, task: 'agent' });
+      if (!r.ok) return json(res, 502, { ok: false, error: String(r.error || 'llm_failed').slice(0, 300) });
+      const d = r.data || {};
+      const tcs = Array.isArray(d.tool_calls) ? d.tool_calls : [];
+      const toolCalls = tcs.map((tc) => {
+        let args = tc && (tc.arguments_json !== undefined ? tc.arguments_json : (tc.arguments !== undefined ? tc.arguments : tc.args));
+        if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = { raw: args }; } }
+        if (!args || typeof args !== 'object') args = {};
+        return { id: 'call_' + Math.random().toString(36).slice(2, 12), type: 'function', function: { name: String((tc && tc.name) || ''), arguments: JSON.stringify(args) } };
+      }).filter((tc) => tc.function.name);
+      const content = String(d.content || '');
+      const usage = r.usage || {};
+      return json(res, 200, {
+        ok: true, id: 'chatcmpl-' + Date.now().toString(36), object: 'chat.completion', created: Math.floor(Date.now() / 1000),
+        model: body.model || 'antisocial-core', provider: r.provider || null, upstreamModel: r.model || null,
+        choices: [{ index: 0, message: { role: 'assistant', content: content || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls.length ? 'tool_calls' : 'stop' }],
+        usage: { prompt_tokens: Number(usage.prompt_tokens || usage.promptTokenCount || usage.inputTokens || 0) || Math.ceil((system.length + user.length) / 4), completion_tokens: Number(usage.completion_tokens || usage.candidatesTokenCount || usage.outputTokens || 0) || Math.ceil(content.length / 4) },
+      });
+    }
     if (u.pathname === '/') {
       return json(res, 200, { ok: true, service: 'antisocial-core', endpoints: ['/health', '/tick', '/status', '/admin/test', '/admin/deploy', '/secrets/cookies'] });
     }
