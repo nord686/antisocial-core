@@ -101,7 +101,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._send(code, data)
         except Exception as e:
             return self._send(500, {'ok': False, 'error': str(e)[:300]})
-http.server.ThreadingHTTPServer(('0.0.0.0', 8080), H).serve_forever()
+http.server.ThreadingHTTPServer(('0.0.0.0', 8765), H).serve_forever()
 """
 open('/content/qwen38/proxy.py', 'w').write(proxy)
 print('PATH_TOKEN=' + token)
@@ -114,7 +114,7 @@ pkill -f 'cloudflared' 2>/dev/null || true
 sleep 1
 nohup python3 proxy.py > proxy.log 2>&1 &
 sleep 2
-nohup ./cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate > cf.log 2>&1 &
+nohup ./cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > cf.log 2>&1 &
 URL=""
 for i in $(seq 1 90); do
   URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' cf.log | head -1)
@@ -128,7 +128,7 @@ echo "LOCAL_URL=$URL/r/$TOKEN"
 if [ -z "$URL" ]; then echo "TUNNEL FAILED"; tail -20 cf.log; else
   sleep 2
   echo "health:"; curl -s "$URL/r/$TOKEN/health"; echo
-  echo "local health:"; curl -s "http://127.0.0.1:8080/r/$TOKEN/health"; echo
+  echo "local health:"; curl -s "http://127.0.0.1:8765/r/$TOKEN/health"; echo
 fi
 ''')
 
