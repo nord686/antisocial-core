@@ -320,6 +320,7 @@ const server = http.createServer(async (req, res) => {
           system: 'Ты — тестовый ассистент. Отвечай строго JSON.',
           user: String(body.prompt || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'),
           maxTokens: Math.min(Number(body.maxTokens) || 48, 512), temperature: 0,
+          force: body.force !== false,
         });
         return json(res, 200, probe);
       }
