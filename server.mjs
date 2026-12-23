@@ -500,8 +500,8 @@ const server = http.createServer(async (req, res) => {
           if (list.length) {
             const e = (body.provider && list.find((x) => x.provider === body.provider)) || list[0];
             const t0 = Date.now();
-            const r = await localCall(e.provider, e.model, 'Ты — тестовый ассистент. Отвечай строго JSON.', String(body.prompt || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'), { maxTokens: Number(body.maxTokens || 64), temperature: 0 });
-            callRes = { provider: e.provider, model: e.model, ok: r.ok, ms: Date.now() - t0, error: r.error || null, content: r.content ? String(r.content).slice(0, 500) : null, usage: r.usage || null };
+            const r = await localCall(e.provider, e.model, 'Ты — тестовый ассистент. Отвечай строго JSON.', String(body.prompt || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'), { maxTokens: Number(body.maxTokens || 64), temperature: 0, ...(body.timeoutMs ? { timeoutMs: Number(body.timeoutMs) } : {}) });
+            callRes = { provider: e.provider, model: e.model, ok: r.ok, ms: Date.now() - t0, error: r.error || null, content: r.content ? String(r.content).slice(0, 500) : null, usage: r.usage || null, timings: r.timings || null };
           }
         }
         return json(res, 200, { ok: true, local: st, entries: localEntries(), call: callRes });
