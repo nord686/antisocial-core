@@ -17,6 +17,7 @@ import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wa
 import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief, embedTexts } from './lib/knowledge.mjs';
 import * as keypool from './lib/keypool.mjs';
 import { provisionAction, provisionStatus } from './lib/provision.mjs';
+import { runAutoProvision, autoProvisionStatus } from './lib/autoprovision.mjs';
 import { limitsBrief } from './lib/limits.mjs';
 import { learnFromLimits, immunityStatus, immunityBrief } from './lib/immunity.mjs';
 import { arenaStatus, runArenaRound, isArenaRunning } from './lib/arena.mjs';
@@ -312,6 +313,11 @@ const server = http.createServer(async (req, res) => {
       if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
       if (what === 'provision') return json(res, 200, await provisionAction(body));
       if (what === 'provision_status') return json(res, 200, provisionStatus());
+      if (what === 'autoprovision') {
+        if (body.status === true) return json(res, 200, { ok: true, auto: autoProvisionStatus() });
+        if (isRunning() || isSelfLearning()) return json(res, 200, { ok: false, error: 'busy: tick or selflearn running' });
+        return json(res, 200, await runAutoProvision({ force: body.force !== false, need: body.need ? String(body.need) : null, maxSteps: body.steps ? Math.min(Number(body.steps) || 6, 12) : undefined }));
+      }
       if (what === 'limits') return json(res, 200, { ok: true, limits: limitsBrief(), pools: keypool.brief(), immunity: immunityStatus() });
       if (what === 'immunity') { const learned = learnFromLimits(); return json(res, 200, { ok: true, learned, immunity: immunityStatus(), brief: immunityBrief({ maxChars: 1400 }) }); }
       if (what === 'embed') {
@@ -445,6 +451,11 @@ server.listen(port, '0.0.0.0', async () => {
     refreshModelCatalog().catch(() => {});
     keypool.refreshKeyPools({ maxAgeMs: 5 * 60_000 }).catch((e) => console.error('keypool refresh error', e.message));
     learnFromLimits();
+    // Autonomous provisioning: when a quota need is open or a pool is thin, try to create a new
+    // free account/key/provider with the existing browser + mail bridge (throttled/backoff inside).
+    try {
+      if (!isRunning() && !isSelfLearning()) runAutoProvision({}).catch((e) => console.error('autoprovision error', e.message));
+    } catch (e) { console.error('autoprovision due error', e.message); }
     // Free-model arena: one small round (~3h throttle) while the core is idle.
     try {
       const a = arenaStatus();
