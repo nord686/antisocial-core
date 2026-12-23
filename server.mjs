@@ -311,6 +311,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (what === 'git_diag') return json(res, 200, await gitState.diag());
       if (what === 'selflearn') { if (isRunning() || isSelfLearning()) return json(res, 200, { ok: false, error: 'busy: tick or selflearn running' }); return json(res, 200, await runSelfLearn({ force: body.force === true })); }
+      if (what === 'localstep') return json(res, 200, { ok: true, ...(await previewFirstStep({ localOnly: true })) });
       if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
       if (what === 'infra') return json(res, 200, await runInfraMaintenance({ force: true, reason: 'admin-test' }));
       if (what === 'reserve_wake') return json(res, 200, await wakeReserve());
