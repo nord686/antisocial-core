@@ -323,7 +323,15 @@ const server = http.createServer(async (req, res) => {
         });
         return json(res, 200, probe);
       }
-      if (what === 'provision') return json(res, 200, await provisionAction(body));
+      if (what === 'provision') {
+        const r = await provisionAction(body);
+        if (r && r.ok) {
+          try {
+            await gitState.commitPush(`provision: ${String(body.action || '')} ${String(body.target || body.provider || body.name || '')}`.slice(0, 120));
+          } catch {}
+        }
+        return json(res, 200, r);
+      }
       if (what === 'provision_status') return json(res, 200, provisionStatus());
       if (what === 'gh_models_test') {
         // Diagnostic (no secrets returned): probe GitHub Models with the server's GITHUB_TOKEN.
