@@ -62,6 +62,12 @@ if [ ! -x cloudflared ]; then
   curl -sSL --retry 3 -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
   chmod +x cloudflared
 fi
+if ! command -v ssh >/dev/null 2>&1; then
+  echo "[4b] installing openssh-client"
+  apt-get update -qq >/dev/null 2>&1 || true
+  apt-get install -y -qq openssh-client >/dev/null 2>&1 || true
+fi
+echo "ssh=$(command -v ssh || true)"
 echo "[5] files:"; ls -lh model cloudflared 2>/dev/null | head -10
 ''')
 
@@ -146,19 +152,26 @@ sleep 1
 nohup python3 proxy.py > proxy.log 2>&1 &
 sleep 2
 nohup ./cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > cf.log 2>&1 &
-URL=""
-for i in $(seq 1 90); do
-  URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' cf.log | head -1)
-  if [ -n "$URL" ]; then break; fi
+if command -v ssh >/dev/null 2>&1; then
+  nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 80:localhost:8765 nokey@localhost.run > lhr.log 2>&1 &
+fi
+CF=""; LHR=""
+for i in $(seq 1 75); do
+  [ -z "$CF" ] && CF=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' cf.log | head -1)
+  [ -z "$LHR" ] && LHR=$(grep -oE 'https://[a-z0-9.-]+\.lhr\.life' lhr.log 2>/dev/null | head -1)
+  if [ -n "$CF" ] && [ -n "$LHR" ]; then break; fi
+  if [ -n "$CF" ] && ! command -v ssh >/dev/null 2>&1; then break; fi
   sleep 2
 done
 TOKEN=$(cat path_token.txt)
 echo "PATH_TOKEN=$TOKEN"
-echo "NODE_BASE=$URL/r/$TOKEN"
-echo "LOCAL_URL=$URL/r/$TOKEN"
-if [ -z "$URL" ]; then echo "TUNNEL FAILED"; tail -20 cf.log; else
+echo "NODE_BASE_CF=$CF/r/$TOKEN"
+echo "NODE_BASE_LHR=$LHR/r/$TOKEN"
+echo "LOCAL_URL=http://127.0.0.1:8765/r/$TOKEN"
+if [ -z "$CF" ] && [ -z "$LHR" ]; then echo "TUNNEL FAILED"; tail -20 cf.log; tail -20 lhr.log 2>/dev/null; else
   sleep 2
-  echo "health:"; curl -s "$URL/r/$TOKEN/health"; echo
+  [ -n "$CF" ] && { echo "cf health:"; curl -s -m 15 "$CF/r/$TOKEN/health"; echo; }
+  [ -n "$LHR" ] && { echo "lhr health:"; curl -s -m 15 "$LHR/r/$TOKEN/health"; echo; }
   echo "local health:"; curl -s "http://127.0.0.1:8765/r/$TOKEN/health"; echo
 fi
 ''')
