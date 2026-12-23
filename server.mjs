@@ -430,7 +430,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (what === 'web_run') {
-        const out = await webRun({ site: String(body.site || 'generic'), actions: Array.isArray(body.actions) ? body.actions : [], startUrl: String(body.startUrl || ''), textLimit: Number(body.textLimit) || 2200, persist: body.persist !== false, userAgent: String(body.userAgent || body.ua || '') || undefined });
+        const out = await webRun({ site: String(body.site || 'generic'), actions: Array.isArray(body.actions) ? body.actions : [], startUrl: String(body.startUrl || ''), textLimit: Number(body.textLimit) || 2200, persist: body.persist !== false, userAgent: String(body.userAgent || body.ua || '') || undefined, assets: String(body.assets || 'block') });
         return json(res, 200, out);
       }
       if (what === 'page_probe') {
