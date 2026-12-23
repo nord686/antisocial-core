@@ -24,7 +24,7 @@ import { arenaStatus, runArenaRound, isArenaRunning } from './lib/arena.mjs';
 import { saveCookieFile, withBrowser, scanGmail, scanInstagram, sendGmail, searchDebug, newPage } from './lib/browser.mjs';
 import { executeAction } from './lib/actions.mjs';
 import { probeSites, probeGoogleLogin, probeNet, probeBrowserEnv, probeUrls } from './lib/probe.mjs';
-import { webRun } from './lib/webtool.mjs';
+import { webRun, webSession } from './lib/webtool.mjs';
 import { clearSiteState, loadCookies } from './lib/browser.mjs';
 import { substackProfile, substackCreateDraft, substackDeleteDraft } from './lib/substack.mjs';
 import { redditMe } from './lib/reddit.mjs';
@@ -428,6 +428,10 @@ const server = http.createServer(async (req, res) => {
         } catch (e) {
           return json(res, 200, { ok: false, error: String(e.message || e).slice(0, 300) });
         }
+      }
+      if (what === 'web_session') {
+        const out = await webSession({ op: String(body.op || 'start'), site: String(body.site || 'provision'), actions: Array.isArray(body.actions) ? body.actions : [], textLimit: Number(body.textLimit) || 1200, assets: String(body.assets || 'allow') });
+        return json(res, 200, out);
       }
       if (what === 'web_run') {
         const out = await webRun({ site: String(body.site || 'generic'), actions: Array.isArray(body.actions) ? body.actions : [], startUrl: String(body.startUrl || ''), textLimit: Number(body.textLimit) || 2200, persist: body.persist !== false, userAgent: String(body.userAgent || body.ua || '') || undefined, assets: String(body.assets || 'block') });
