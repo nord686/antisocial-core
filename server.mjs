@@ -28,7 +28,7 @@ import { webRun } from './lib/webtool.mjs';
 import { clearSiteState, loadCookies } from './lib/browser.mjs';
 import { substackProfile, substackCreateDraft, substackDeleteDraft } from './lib/substack.mjs';
 import { redditMe } from './lib/reddit.mjs';
-import { mailConfigured, mailPing, mailInbox, mailSend } from './lib/mail.mjs';
+import { mailConfigured, mailPing, mailInbox, mailSend, mailThread, mailSearch } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igLike, igComment } from './lib/instagram.mjs';
 
@@ -384,6 +384,15 @@ const server = http.createServer(async (req, res) => {
       if (what === 'mail_inbox') {
         const r = await mailInbox({ query: String(body.query || 'in:inbox'), max: Math.min(Number(body.max) || 5, 10) });
         return json(res, 200, { ok: !!r.ok, count: r.count, error: r.error, items: (r.items || []).map((x) => ({ id: x.id, subject: x.subject, from: x.from, date: x.date, unread: x.unread, snippet: String(x.body || '').slice(0, 200) })) });
+      }
+      if (what === 'mail_full') {
+        // Full bodies/thread for signup verification links (diagnostics; keeps tokens out of logs).
+        const r = await mailSearch({ query: String(body.query || 'in:inbox'), max: Math.min(Number(body.max) || 5, 10) });
+        return json(res, 200, { ok: !!r.ok, count: r.count, error: r.error, items: (r.items || []).map((x) => ({ id: x.id, subject: x.subject, from: x.from, date: x.date, body: String(x.body || '').slice(0, 4000) })) });
+      }
+      if (what === 'mail_thread') {
+        const r = await mailThread({ id: String(body.id || '') });
+        return json(res, 200, r);
       }
       if (what === 'mail_send') {
         if (!config.allowGmailSend) return json(res, 200, { ok: false, error: 'gmail send disabled by config' });
