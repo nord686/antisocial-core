@@ -12,7 +12,7 @@ import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent
 import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill, practiceDue, readMotivation, readFrontier } from './lib/selflearn.mjs';
 import { runMemoryReview, compactLearning, metaStatus, metaBlockForSelfLearn, handoffBrief, memoryBrief, skillsBrief, computeMetrics, infraInsights, openExperiments, recallMemory } from './lib/metalearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
-import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus } from './lib/llm.mjs';
+import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus, callModelDirect } from './lib/llm.mjs';
 import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve } from './lib/infra.mjs';
 import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief, embedTexts } from './lib/knowledge.mjs';
 import * as keypool from './lib/keypool.mjs';
@@ -311,6 +311,18 @@ const server = http.createServer(async (req, res) => {
       if (what === 'infra') return json(res, 200, await runInfraMaintenance({ force: true, reason: 'admin-test' }));
       if (what === 'reserve_wake') return json(res, 200, await wakeReserve());
       if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
+      if (what === 'free_probe') {
+        // Direct single-model probe (diagnostics, no keys returned). Body: {provider, model, prompt?, maxTokens?}
+        const provider = String(body.provider || '').trim().toLowerCase();
+        const model = String(body.model || '').trim();
+        if (!provider || !model) return json(res, 400, { ok: false, error: 'нужны provider и model' });
+        const res = await callModelDirect({ provider, model, key: `${provider}:${model}` }, {
+          system: 'Ты — тестовый ассистент. Отвечай строго JSON.',
+          user: String(body.prompt || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'),
+          maxTokens: Math.min(Number(body.maxTokens) || 48, 512), temperature: 0,
+        });
+        return json(res, 200, res);
+      }
       if (what === 'provision') return json(res, 200, await provisionAction(body));
       if (what === 'provision_status') return json(res, 200, provisionStatus());
       if (what === 'gh_models_test') {
