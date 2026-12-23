@@ -1,0 +1,10 @@
+FROM node:24-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates libgomp1 \
+  && rm -rf /var/lib/apt/lists/*
+COPY run.mjs local-node.mjs ./
+COPY lib/localengine.mjs ./lib/localengine.mjs
+EXPOSE 10000
+CMD ["node", "--expose-gc", "run.mjs"]
