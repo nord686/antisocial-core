@@ -33,6 +33,7 @@ import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igLike, igComment } from './lib/instagram.mjs';
 import { startLocalEngine, localEngineStatus } from './lib/localengine.mjs';
 import { localBootstrap, localStatus, probeLocalNodes, localEntries, localCall } from './lib/localnodes.mjs';
+import { startLightningGuard, lightningStatus, lightningTick, setLightningLogin } from './lib/lightning.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -75,6 +76,7 @@ let lastTestResult = null;
 let loginJob = null;
 async function init() {
   try { localBootstrap(); } catch (e) { console.error('local bootstrap error', e.message); }
+  try { startLightningGuard(); } catch (e) { console.error('lightning guard init error', e.message); }
   try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
   try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
   try {
@@ -122,6 +124,7 @@ const server = http.createServer(async (req, res) => {
         infra: infraBrief(),
         pools: keypool.brief(),
         local: localStatus(),
+        lightning: lightningStatus(),
         quotas: limitsBrief(),
         immunity: (() => { const im = immunityStatus(); return { total: im.total, active24h: im.active24h, rules: im.rules, at: im.at, brief: immunityBrief({ maxChars: 500 }) }; })(),
         meta: (() => { const m = metaStatus(); return { memoryFacts: m.memory.facts, memoryReviews: m.memory.reviews, skills: m.skills.count, customSkills: m.skills.custom, experimentsOpen: m.experiments.open, metrics: m.metrics.last, lastCompact: m.meta.lastCompact }; })(),
@@ -480,6 +483,12 @@ const server = http.createServer(async (req, res) => {
       if (what === 'local_nodes_set') {
         const r = await localNodesSet(Array.isArray(body.urls) ? body.urls : String(body.urls || ''));
         return json(res, 200, r);
+      }
+      if (what === 'lightning') {
+        const action = String(body.action || 'status');
+        if (action === 'set_login') return json(res, 200, setLightningLogin(String(body.login || ''), { save: true }));
+        if (action === 'tick') return json(res, 200, await lightningTick({ force: true }));
+        return json(res, 200, { ok: true, status: lightningStatus() });
       }
       if (what === 'llm_ask') {
         const r = await generateJson({
