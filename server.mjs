@@ -313,6 +313,18 @@ const server = http.createServer(async (req, res) => {
       if (what === 'catalog') return json(res, 200, { catalog: await refreshModelCatalog({ force: true }), llm: llmStatus() });
       if (what === 'provision') return json(res, 200, await provisionAction(body));
       if (what === 'provision_status') return json(res, 200, provisionStatus());
+      if (what === 'gh_models_test') {
+        // Diagnostic (no secrets returned): probe GitHub Models with the server's GITHUB_TOKEN.
+        const out = [];
+        for (const [label, url] of [['models.github.ai', 'https://models.github.ai/inference/chat/completions'], ['legacy.azure', 'https://models.inference.ai.azure.com/chat/completions']]) {
+          try {
+            const r = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${config.githubToken}`, 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ model: body.model || 'openai/gpt-4o-mini', messages: [{ role: 'user', content: 'Return JSON {"ok":true}' }], max_tokens: 24 }), signal: AbortSignal.timeout(20000) });
+            const t = await r.text();
+            out.push({ label, status: r.status, body: t.slice(0, 400) });
+          } catch (e) { out.push({ label, error: String((e && e.message) || e).slice(0, 160) }); }
+        }
+        return json(res, 200, { ok: true, tokenLen: (config.githubToken || '').length, results: out });
+      }
       if (what === 'autoprovision') {
         if (body.status === true) return json(res, 200, { ok: true, auto: autoProvisionStatus() });
         if (isRunning() || isSelfLearning()) return json(res, 200, { ok: false, error: 'busy: tick or selflearn running' });
