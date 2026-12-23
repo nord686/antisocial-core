@@ -13,7 +13,7 @@ import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSk
 import { runMemoryReview, compactLearning, metaStatus, metaBlockForSelfLearn, handoffBrief, memoryBrief, skillsBrief, computeMetrics, infraInsights, openExperiments, recallMemory } from './lib/metalearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus, callModelDirect } from './lib/llm.mjs';
-import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve } from './lib/infra.mjs';
+import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve, localInfraEnsure, localInfraAuto } from './lib/infra.mjs';
 import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief, embedTexts } from './lib/knowledge.mjs';
 import * as keypool from './lib/keypool.mjs';
 import { provisionAction, provisionStatus } from './lib/provision.mjs';
@@ -468,6 +468,10 @@ const server = http.createServer(async (req, res) => {
       if (what === 'probe_google') return json(res, 200, await probeGoogleLogin());
       if (what === 'probe_net') return json(res, 200, { tests: await probeNet() });
       if (what === 'probe_env') return json(res, 200, await probeBrowserEnv());
+      if (what === 'local_infra') {
+        const r = await localInfraEnsure({ target: body.target !== undefined ? Number(body.target) : Number(process.env.LOCAL_TARGET_NODES || 0), models: Array.isArray(body.models) ? body.models : undefined });
+        return json(res, 200, r);
+      }
       if (what === 'local') {
         const st = await probeLocalNodes({ force: true });
         let callRes = null;
@@ -562,6 +566,8 @@ server.listen(port, '0.0.0.0', async () => {
     try {
       if (!isRunning() && !isSelfLearning()) runAutoProvision({}).catch((e) => console.error('autoprovision error', e.message));
     } catch (e) { console.error('autoprovision due error', e.message); }
+    // Keep local-model infrastructure at target size when configured (creates dedicated Render nodes).
+    try { localInfraAuto().catch((e) => console.error('local infra error', e.message)); } catch (e) { console.error('local infra call error', e.message); }
     // Free-model arena: one small round (~3h throttle) while the core is idle.
     try {
       const a = arenaStatus();
