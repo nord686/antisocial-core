@@ -472,13 +472,24 @@ const server = http.createServer(async (req, res) => {
         const r = await localInfraEnsure({ target: body.target !== undefined ? Number(body.target) : Number(process.env.LOCAL_TARGET_NODES || 0), models: Array.isArray(body.models) ? body.models : undefined });
         return json(res, 200, r);
       }
+      if (what === 'llm_ask') {
+        const r = await generateJson({
+          system: String(body.system || 'Ты — тестовый ассистент. Отвечай строго JSON.'),
+          user: String(body.user || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'),
+          maxTokens: Math.max(32, Math.min(Number(body.maxTokens) || 300, 2200)),
+          temperature: Number.isFinite(Number(body.temperature)) ? Number(body.temperature) : 0.2,
+          task: String(body.task || 'quick'),
+          localOnly: !!body.localOnly,
+        });
+        return json(res, 200, r);
+      }
       if (what === 'local') {
         const st = await probeLocalNodes({ force: true });
         let callRes = null;
         if (body.call) {
           const list = localEntries();
           if (list.length) {
-            const e = list[0];
+            const e = (body.provider && list.find((x) => x.provider === body.provider)) || list[0];
             const t0 = Date.now();
             const r = await localCall(e.provider, e.model, 'Ты — тестовый ассистент. Отвечай строго JSON.', String(body.prompt || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'), { maxTokens: Number(body.maxTokens || 64), temperature: 0 });
             callRes = { provider: e.provider, model: e.model, ok: r.ok, ms: Date.now() - t0, error: r.error || null, content: r.content ? String(r.content).slice(0, 500) : null, usage: r.usage || null };
