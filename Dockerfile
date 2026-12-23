@@ -19,4 +19,4 @@ COPY . .
 RUN mkdir -p /app/secrets/cookies
 
 EXPOSE 10000
-CMD ["node", "--expose-gc", "server.mjs"]
+CMD ["node", "--expose-gc", "run.mjs"]
