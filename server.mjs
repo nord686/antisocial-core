@@ -530,6 +530,7 @@ const server = http.createServer(async (req, res) => {
           return '';
         }).filter(Boolean).join('\n');
       };
+      if (typeof body.system === 'string' && body.system.trim()) sysParts.push(body.system.trim());
       for (const m of Array.isArray(body.messages) ? body.messages : []) {
         const role = String((m && m.role) || 'user');
         let text = textOfBlocks(m && m.content);
