@@ -31,6 +31,8 @@ import { redditMe } from './lib/reddit.mjs';
 import { mailConfigured, mailPing, mailInbox, mailSend, mailThread, mailSearch } from './lib/mail.mjs';
 import { loginFlickr, loginPinterest, loginInstagram } from './lib/login.mjs';
 import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igLike, igComment } from './lib/instagram.mjs';
+import { startLocalEngine, localEngineStatus } from './lib/localengine.mjs';
+import { localBootstrap, localStatus, probeLocalNodes, localEntries, localCall } from './lib/localnodes.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -72,6 +74,7 @@ let initPromise = null;
 let lastTestResult = null;
 let loginJob = null;
 async function init() {
+  try { localBootstrap(); } catch (e) { console.error('local bootstrap error', e.message); }
   try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
   try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
   try {
@@ -118,6 +121,7 @@ const server = http.createServer(async (req, res) => {
         selfLearn: selfLearnInfo(),
         infra: infraBrief(),
         pools: keypool.brief(),
+        local: localStatus(),
         quotas: limitsBrief(),
         immunity: (() => { const im = immunityStatus(); return { total: im.total, active24h: im.active24h, rules: im.rules, at: im.at, brief: immunityBrief({ maxChars: 500 }) }; })(),
         meta: (() => { const m = metaStatus(); return { memoryFacts: m.memory.facts, memoryReviews: m.memory.reviews, skills: m.skills.count, customSkills: m.skills.custom, experimentsOpen: m.experiments.open, metrics: m.metrics.last, lastCompact: m.meta.lastCompact }; })(),
@@ -464,6 +468,20 @@ const server = http.createServer(async (req, res) => {
       if (what === 'probe_google') return json(res, 200, await probeGoogleLogin());
       if (what === 'probe_net') return json(res, 200, { tests: await probeNet() });
       if (what === 'probe_env') return json(res, 200, await probeBrowserEnv());
+      if (what === 'local') {
+        const st = await probeLocalNodes({ force: true });
+        let callRes = null;
+        if (body.call) {
+          const list = localEntries();
+          if (list.length) {
+            const e = list[0];
+            const t0 = Date.now();
+            const r = await localCall(e.provider, e.model, 'Ты — тестовый ассистент. Отвечай строго JSON.', String(body.prompt || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'), { maxTokens: Number(body.maxTokens || 64), temperature: 0 });
+            callRes = { provider: e.provider, model: e.model, ok: r.ok, ms: Date.now() - t0, error: r.error || null, content: r.content ? String(r.content).slice(0, 500) : null, usage: r.usage || null };
+          }
+        }
+        return json(res, 200, { ok: true, local: st, entries: localEntries(), call: callRes });
+      }
       if (what === 'live') {
         return json(res, 200, await verifyLive(body.path || '/'));
       }
@@ -480,7 +498,53 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+function startLocalOnly(port) {
+  // Dedicated local-model node: serves a self-hosted llama.cpp model; no other core loops.
+  const engine = startLocalEngine({
+    model: process.env.LOCAL_MODEL || 'smollm2-135m',
+    port: Number(process.env.LOCAL_PORT || 8081),
+    ctx: Number(process.env.LOCAL_CTX || 2048),
+    threads: Number(process.env.LOCAL_THREADS || 2),
+  });
+  const secret = config.coreSecret || process.env.CORE_SECRET || '';
+  const lserver = http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://localhost');
+    try {
+      if (u.pathname === '/health' || u.pathname === '/local/info' || u.pathname === '/') {
+        return json(res, 200, { ok: true, service: 'antisocial-local-model', mode: 'local-only', ready: false, ...localEngineStatus() });
+      }
+      if (req.method === 'POST' && (u.pathname === '/local/v1/chat/completions' || u.pathname === '/v1/chat/completions')) {
+        if (secret && req.headers.authorization !== `Bearer ${secret}`) return json(res, 401, { ok: false, error: 'unauthorized' });
+        const bodyText = await readBody(req, 2 * 1024 * 1024);
+        const st = localEngineStatus();
+        if (!st.ready) return json(res, 503, { ok: false, error: 'model_not_ready', phase: st.phase, model: st.model });
+        let payload = {};
+        try { payload = bodyText ? JSON.parse(bodyText) : {}; } catch { return json(res, 400, { ok: false, error: 'bad_json' }); }
+        payload.stream = false;
+        const r = await fetch(`http://127.0.0.1:${st.port}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(Number(process.env.LOCAL_REQUEST_TIMEOUT_MS || 180000)),
+        });
+        const text = await r.text();
+        res.writeHead(r.status, { 'content-type': r.headers.get('content-type') || 'application/json; charset=utf-8' });
+        return res.end(text);
+      }
+      return json(res, 404, { ok: false, error: 'not_found' });
+    } catch (e) {
+      console.error('local-only request error', e.message);
+      return json(res, 500, { ok: false, error: String((e && e.message) || e).slice(0, 200) });
+    }
+  });
+  lserver.listen(port, '0.0.0.0', () => console.log(`antisocial local-only model node on ${port}: ${process.env.LOCAL_MODEL || 'smollm2-135m'}`));
+  void engine;
+}
+
 const port = Number(process.env.PORT || 10000);
+if (process.env.LOCAL_ONLY === '1') {
+  startLocalOnly(port);
+} else
 server.listen(port, '0.0.0.0', async () => {
   console.log(`antisocial-core listening on ${port}`);
   initPromise = init();
