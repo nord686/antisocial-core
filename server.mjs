@@ -13,7 +13,7 @@ import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSk
 import { runMemoryReview, compactLearning, metaStatus, metaBlockForSelfLearn, handoffBrief, memoryBrief, skillsBrief, computeMetrics, infraInsights, openExperiments, recallMemory } from './lib/metalearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
 import { llmStatus, generateJson, llmProbe, refreshModelCatalog, catalogStatus, callModelDirect } from './lib/llm.mjs';
-import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve, localInfraEnsure, localInfraAuto } from './lib/infra.mjs';
+import { runInfraMaintenance, infraStatus, infraBrief, restoreCriticalFromKv, wakeReserve, localInfraEnsure, localNodesSet, localInfraAuto } from './lib/infra.mjs';
 import { buildKnowledgeIndex, searchKnowledge, knowledgeBrief, embedTexts } from './lib/knowledge.mjs';
 import * as keypool from './lib/keypool.mjs';
 import { provisionAction, provisionStatus } from './lib/provision.mjs';
@@ -475,6 +475,10 @@ const server = http.createServer(async (req, res) => {
       if (what === 'probe_env') return json(res, 200, await probeBrowserEnv());
       if (what === 'local_infra') {
         const r = await localInfraEnsure({ target: body.target !== undefined ? Number(body.target) : Number(process.env.LOCAL_TARGET_NODES || 0), models: Array.isArray(body.models) ? body.models : undefined });
+        return json(res, 200, r);
+      }
+      if (what === 'local_nodes_set') {
+        const r = await localNodesSet(Array.isArray(body.urls) ? body.urls : String(body.urls || ''));
         return json(res, 200, r);
       }
       if (what === 'llm_ask') {
