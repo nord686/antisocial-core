@@ -316,12 +316,12 @@ const server = http.createServer(async (req, res) => {
         const provider = String(body.provider || '').trim().toLowerCase();
         const model = String(body.model || '').trim();
         if (!provider || !model) return json(res, 400, { ok: false, error: 'нужны provider и model' });
-        const res = await callModelDirect({ provider, model, key: `${provider}:${model}` }, {
+        const probe = await callModelDirect({ provider, model, key: `${provider}:${model}` }, {
           system: 'Ты — тестовый ассистент. Отвечай строго JSON.',
           user: String(body.prompt || 'Верни JSON {"ok":true,"note":"pong"} без пояснений.'),
           maxTokens: Math.min(Number(body.maxTokens) || 48, 512), temperature: 0,
         });
-        return json(res, 200, res);
+        return json(res, 200, probe);
       }
       if (what === 'provision') return json(res, 200, await provisionAction(body));
       if (what === 'provision_status') return json(res, 200, provisionStatus());
