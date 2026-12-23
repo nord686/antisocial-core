@@ -137,9 +137,12 @@ if [ "$READY" != "1" ]; then echo "9B NOT READY:"; tail -40 llama9b.log; else ec
 nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null || true
 ''')
 
-code(r'''import secrets
+code(r'''import secrets, json
 token = secrets.token_hex(12)
 token2 = secrets.token_hex(12)
+p27 = 18000 + secrets.randbelow(3000)
+p9 = p27 + 1
+json.dump({'p27': p27, 'p9': p9}, open('/content/qwen38/ports.json', 'w'))
 open('/content/qwen38/path_token.txt', 'w').write(token)
 open('/content/qwen38/path_token2.txt', 'w').write(token2)
 
@@ -178,25 +181,25 @@ class H(http.server.BaseHTTPRequestHandler):
             return self._send(500, {{'ok': False, 'error': str(e)[:300]}})
 http.server.ThreadingHTTPServer(('0.0.0.0', {LISTEN}), H).serve_forever()
 """
-open('/content/qwen38/proxy.py', 'w').write(PROXY.format(TOKEN_FILE='/content/qwen38/path_token.txt', MODEL='qwen3.8-27b', LABEL='Qwen3.8-27B-UD-IQ2_XS', UPSTREAM=8081, LISTEN=8765))
-open('/content/qwen38/proxy2.py', 'w').write(PROXY.format(TOKEN_FILE='/content/qwen38/path_token2.txt', MODEL='qwen3.5-9b', LABEL='Qwen3.5-9B-Q4_K_M', UPSTREAM=8082, LISTEN=8766))
+open('/content/qwen38/proxy.py', 'w').write(PROXY.format(TOKEN_FILE='/content/qwen38/path_token.txt', MODEL='qwen3.8-27b', LABEL='Qwen3.8-27B-UD-IQ2_XS', UPSTREAM=8081, LISTEN=p27))
+open('/content/qwen38/proxy2.py', 'w').write(PROXY.format(TOKEN_FILE='/content/qwen38/path_token2.txt', MODEL='qwen3.5-9b', LABEL='Qwen3.5-9B-Q4_K_M', UPSTREAM=8082, LISTEN=p9))
 print('PATH_TOKEN=' + token)
 print('PATH_TOKEN2=' + token2)
 ''')
 
 code(r'''%%bash
 cd /content/qwen38
-fuser -k 8765/tcp 8766/tcp 2>/dev/null || true
-pkill -x cloudflared 2>/dev/null || true
-sleep 1
+PORT27=$(python3 -c "import json;print(json.load(open('ports.json'))['p27'])")
+PORT9=$(python3 -c "import json;print(json.load(open('ports.json'))['p9'])")
+echo "ports $PORT27 $PORT9"
 nohup python3 proxy.py > proxy.log 2>&1 &
 sleep 1
 if [ -f proxy2.py ]; then nohup python3 proxy2.py > proxy2.log 2>&1 & fi
 sleep 1
-nohup ./cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > cf.log 2>&1 &
+nohup ./cloudflared tunnel --url http://127.0.0.1:$PORT27 --no-autoupdate > cf.log 2>&1 &
 if command -v ssh >/dev/null 2>&1; then
-  nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 80:localhost:8765 nokey@localhost.run > lhr.log 2>&1 &
-  nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 80:localhost:8766 nokey@localhost.run > lhr2.log 2>&1 &
+  nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 80:localhost:$PORT27 nokey@localhost.run > lhr.log 2>&1 &
+  nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -R 80:localhost:$PORT9 nokey@localhost.run > lhr2.log 2>&1 &
 fi
 CF=""; LHR=""; LHR2=""
 for i in $(seq 1 75); do
@@ -213,11 +216,11 @@ echo "PATH_TOKEN2=$TOKEN2"
 echo "NODE_BASE_LHR=$LHR/r/$TOKEN"
 echo "NODE_BASE_LHR2=$LHR2/r/$TOKEN2"
 echo "NODE_BASE_CF=$CF/r/$TOKEN"
-echo "LOCAL_URL=http://127.0.0.1:8765/r/$TOKEN"
+echo "LOCAL_URL=http://127.0.0.1:$PORT27/r/$TOKEN"
 if [ -n "$LHR" ]; then echo "lhr health:"; curl -s -m 20 "$LHR/r/$TOKEN/health"; echo; fi
 if [ -n "$LHR2" ]; then echo "lhr2 health:"; curl -s -m 20 "$LHR2/r/$TOKEN2/health"; echo; fi
-echo "local health 27:"; curl -s -m 10 "http://127.0.0.1:8765/r/$TOKEN/health"; echo
-echo "local health 9:"; curl -s -m 10 "http://127.0.0.1:8766/r/$TOKEN2/health"; echo
+echo "local health 27:"; curl -s -m 10 "http://127.0.0.1:$PORT27/r/$TOKEN/health"; echo
+echo "local health 9:"; curl -s -m 10 "http://127.0.0.1:$PORT9/r/$TOKEN2/health"; echo
 if [ -z "$LHR" ]; then echo "LHR FAILED:"; tail -15 lhr.log 2>/dev/null; fi
 if [ -z "$LHR2" ]; then echo "LHR2 FAILED:"; tail -15 lhr2.log 2>/dev/null; fi
 ''')
