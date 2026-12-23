@@ -90,7 +90,7 @@ THREADS=$(nproc)
 echo "threads=$THREADS"
 pkill -f 'llama-server' 2>/dev/null || true
 sleep 1
-nohup env LD_LIBRARY_PATH="$LIBPATHS" "$SERVER" -m "$MODEL" --host 127.0.0.1 --port 8081 -c 2048 -t "$THREADS" --parallel 1 -b 64 -ub 32 -ctk q8_0 --no-warmup $EXTRA > llama.log 2>&1 &
+nohup env LD_LIBRARY_PATH="$LIBPATHS:${LD_LIBRARY_PATH:-}" "$SERVER" -m "$MODEL" --host 127.0.0.1 --port 8081 -c 2048 -t "$THREADS" --parallel 1 -b 64 -ub 32 -ctk q8_0 --no-warmup $EXTRA > llama.log 2>&1 &
 echo "llama pid $!"
 READY=0
 for i in $(seq 1 300); do
