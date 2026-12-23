@@ -188,7 +188,6 @@ code(r'''%%bash
 cd /content/qwen38
 fuser -k 8765/tcp 8766/tcp 2>/dev/null || true
 pkill -x cloudflared 2>/dev/null || true
-pkill -x ssh 2>/dev/null || true
 sleep 1
 nohup python3 proxy.py > proxy.log 2>&1 &
 sleep 1
