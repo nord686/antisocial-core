@@ -34,6 +34,7 @@ import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igL
 import { startLocalEngine, localEngineStatus } from './lib/localengine.mjs';
 import { localBootstrap, localStatus, probeLocalNodes, localEntries, localCall } from './lib/localnodes.mjs';
 import { startLightningGuard, lightningStatus, lightningTick, setLightningLogin } from './lib/lightning.mjs';
+import { startRenderFallbackGuard, renderFallbackTick, renderFallbackStatus, renderFallbackForceWake, renderFallbackStop } from './lib/renderfallback.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -77,6 +78,7 @@ let loginJob = null;
 async function init() {
   try { localBootstrap(); } catch (e) { console.error('local bootstrap error', e.message); }
   try { startLightningGuard(); } catch (e) { console.error('lightning guard init error', e.message); }
+  try { startRenderFallbackGuard(); } catch (e) { console.error('render fallback init error', e.message); }
   try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
   try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
   try {
@@ -123,8 +125,9 @@ const server = http.createServer(async (req, res) => {
         selfLearn: selfLearnInfo(),
         infra: infraBrief(),
         pools: keypool.brief(),
-        local: localStatus(),
+        local: (() => { const st = localStatus(); return { ...st, entries: localEntries().map((e) => ({ key: e.key, local: true })) }; })(),
         lightning: lightningStatus(),
+        fallback: renderFallbackStatus(),
         quotas: limitsBrief(),
         immunity: (() => { const im = immunityStatus(); return { total: im.total, active24h: im.active24h, rules: im.rules, at: im.at, brief: immunityBrief({ maxChars: 500 }) }; })(),
         meta: (() => { const m = metaStatus(); return { memoryFacts: m.memory.facts, memoryReviews: m.memory.reviews, skills: m.skills.count, customSkills: m.skills.custom, experimentsOpen: m.experiments.open, metrics: m.metrics.last, lastCompact: m.meta.lastCompact }; })(),
@@ -315,6 +318,13 @@ const server = http.createServer(async (req, res) => {
       if (what === 'git_diag') return json(res, 200, await gitState.diag());
       if (what === 'selflearn') { if (isRunning() || isSelfLearning()) return json(res, 200, { ok: false, error: 'busy: tick or selflearn running' }); return json(res, 200, await runSelfLearn({ force: body.force === true })); }
       if (what === 'localstep') return json(res, 200, { ok: true, ...(await previewFirstStep({ localOnly: true })) });
+      if (what === 'fallback') {
+        const action = String(body.action || 'status');
+        if (action === 'tick') return json(res, 200, { ok: true, ...(await renderFallbackTick({ force: true })) });
+        if (action === 'force_wake') return json(res, 200, await renderFallbackForceWake(String(body.reason || 'admin-test')));
+        if (action === 'stop') return json(res, 200, await renderFallbackStop(String(body.reason || 'manual')));
+        return json(res, 200, { ok: true, ...renderFallbackStatus() });
+      }
       if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
       if (what === 'infra') return json(res, 200, await runInfraMaintenance({ force: true, reason: 'admin-test' }));
       if (what === 'reserve_wake') return json(res, 200, await wakeReserve());
