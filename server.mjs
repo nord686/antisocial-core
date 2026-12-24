@@ -83,7 +83,7 @@ const MODEL_TOOL_BRIEF = {
   edit_image: 'edit an existing image',
   send_voice_message: 'send a voice message',
 };
-const MODEL_TOOL_PRIORITY = ['bash', 'read', 'write', 'edit', 'glob', 'grep', 'job_output', 'todo_write', 'list_bots', 'delegate_work', 'ask_user', 'ask_back', 'read_own_chat', 'web_search', 'web_fetch', 'skill', 'present', 'send_voice_message'];
+const MODEL_TOOL_PRIORITY = ['bash', 'read', 'write', 'edit', 'glob', 'grep', 'job_output', 'list_bots', 'delegate_work', 'ask_user', 'read_own_chat', 'web_search', 'web_fetch', 'skill', 'send_voice_message'];
 let activeModelCall = null;
 const BRIDGE_SNAP_FILE = 'remote/model-bridge.json';
 let activePrewarm = null;
@@ -186,7 +186,7 @@ function buildModelBridge(body) {
   let idAt = ex.search(/^#\s+Your identity/mi);
   if (idAt < 0) idAt = ex.search(/^You are /m);
   if (idAt >= 0) ex = ex.slice(idAt);
-  ex = clipText(ex, 1250, 0.22);
+  ex = clipText(ex, 860, 0.26);
   const rawTools = Array.isArray(body.tools) ? body.tools : [];
   const byName = new Map();
   for (const t of rawTools) {
@@ -196,13 +196,13 @@ function buildModelBridge(body) {
   }
   const picked = [];
   for (const n of MODEL_TOOL_PRIORITY) if (byName.has(n)) { picked.push(byName.get(n)); byName.delete(n); }
-  for (const t of byName.values()) { if (picked.length >= 18) break; picked.push(t); }
+  for (const t of byName.values()) { if (picked.length >= 15) break; picked.push(t); }
   const toolLines = [];
   let toolChars = 0;
   for (const t of picked) {
     const line = modelToolLine(t);
     if (!line) continue;
-    if (toolChars + line.length > 1150 && toolLines.length >= 8) break;
+    if (toolChars + line.length > 760 && toolLines.length >= 8) break;
     toolLines.push(line);
     toolChars += line.length + 1;
   }
@@ -215,7 +215,7 @@ function buildModelBridge(body) {
   let memDigest = '';
   for (const m of before) {
     if (m.role === 'user' && m.text && /MEMORY\.md|Your memory|Team memory/.test(m.text)) {
-      memDigest = clipText(m.text.replace(/^#+\s*/gm, ''), 320, 0);
+      memDigest = clipText(m.text.replace(/^#+\s*/gm, ''), 260, 0);
       break;
     }
   }
@@ -223,7 +223,7 @@ function buildModelBridge(body) {
   let prevAsst = '';
   for (let i = before.length - 1; i >= 0; i--) if (before[i].role === 'assistant' && before[i].text) { prevAsst = before[i].text; break; }
   if (prevAsst) parts.push('ПРЕДЫДУЩИЙ ОТВЕТ АССИСТЕНТА:\n' + clipText(prevAsst, 180, 0.2));
-  parts.push('ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + clipText(cur ? cur.text : '(пусто)', 900, 0.3));
+  parts.push('ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n' + clipText(cur ? cur.text : '(пусто)', 700, 0.3));
   for (const m of after) {
     if (m.role === 'assistant') {
       let t = m.text || '';
@@ -236,9 +236,9 @@ function buildModelBridge(body) {
     }
   }
   let transcript = parts.join('\n\n');
-  if (transcript.length > 1700) transcript = clipText(transcript, 1700, 0.35);
+  if (transcript.length > 1400) transcript = clipText(transcript, 1400, 0.35);
   const system = [
-    'Ты — Crabiq через ядро antisocial-core (Qwen4). Отвечай по-русски, кратко и по делу, без заголовков. Вызывай инструменты при необходимости; не выдумывай факты. Ниже — роль и правила.',
+    'Ты — Crabiq через ядро antisocial-core (Qwen4). Отвечай по-русски: 1–4 коротких предложения, без заголовков и списков, если не просят подробно. Вызывай инструменты при необходимости; не выдумывай факты. Ниже — роль и правила.',
     ex || '',
     toolLines.length ? 'ИНСТРУМЕНТЫ (звёздочка = обязательный параметр):\n' + toolLines.join('\n') : '',
     'Формат: строго один JSON без Markdown: {"content":"<ответ>","tool_calls":[{"name":"<инструмент>","arguments_json":"{...}"}]}; если инструменты не нужны — tool_calls: []. Не повторяй один и тот же вызов.',
