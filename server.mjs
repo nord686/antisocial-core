@@ -8,7 +8,7 @@ import { config, istanbulNow } from './lib/config.mjs';
 import { WS, appendText, readJson, readText } from './lib/fsutil.mjs';
 import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
-import { runTick, getLastResult, isRunning, previewFirstStep } from './lib/agent.mjs';
+import { runTick, getLastResult, isRunning, previewFirstStep, agentPromptSizes } from './lib/agent.mjs';
 import { runSelfLearn, selfLearnDue, selfLearnInfo, isSelfLearning, ensureCoreSkill, practiceDue, readMotivation, readFrontier } from './lib/selflearn.mjs';
 import { runMemoryReview, compactLearning, metaStatus, metaBlockForSelfLearn, handoffBrief, memoryBrief, skillsBrief, computeMetrics, infraInsights, openExperiments, recallMemory } from './lib/metalearn.mjs';
 import { deviceOnline, kvPut, kvGet, setHeartbeat, kvPutDetailed } from './lib/workerapi.mjs';
@@ -34,6 +34,7 @@ import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igL
 import { startLocalEngine, localEngineStatus } from './lib/localengine.mjs';
 import { localBootstrap, localStatus, probeLocalNodes, localEntries, localCall } from './lib/localnodes.mjs';
 import { startLightningGuard, lightningStatus, lightningTick, setLightningLogin } from './lib/lightning.mjs';
+import { startQwen4Guard, qwen4GuardStatus, qwen4GuardTick } from './lib/qwen4guard.mjs';
 import { startRenderFallbackGuard, renderFallbackTick, renderFallbackStatus, renderFallbackForceWake, renderFallbackStop, renderFallbackSimulate } from './lib/renderfallback.mjs';
 
 function mem() {
@@ -109,6 +110,7 @@ async function init() {
     }
   } catch (e) { console.error('cookie restore error', e.message); }
   try { startRenderFallbackGuard(); } catch (e) { console.error('render fallback init error', e.message); }
+  try { startQwen4Guard(); } catch (e) { console.error('qwen4 guard init error', e.message); }
   ready = true;
 }
 
@@ -127,6 +129,7 @@ const server = http.createServer(async (req, res) => {
         pools: keypool.brief(),
         local: (() => { const st = localStatus(); return { ...st, entries: localEntries().map((e) => ({ key: e.key, local: true })) }; })(),
         lightning: lightningStatus(),
+        qwen4Guard: qwen4GuardStatus(),
         fallback: renderFallbackStatus(),
         quotas: limitsBrief(),
         immunity: (() => { const im = immunityStatus(); return { total: im.total, active24h: im.active24h, rules: im.rules, at: im.at, brief: immunityBrief({ maxChars: 500 }) }; })(),
@@ -318,6 +321,13 @@ const server = http.createServer(async (req, res) => {
       if (what === 'git_diag') return json(res, 200, await gitState.diag());
       if (what === 'selflearn') { if (isRunning() || isSelfLearning()) return json(res, 200, { ok: false, error: 'busy: tick or selflearn running' }); return json(res, 200, await runSelfLearn({ force: body.force === true })); }
       if (what === 'localstep') return json(res, 200, { ok: true, ...(await previewFirstStep({ localOnly: true })) });
+      if (what === 'prompt_sizes') return json(res, 200, { ok: true, ...agentPromptSizes() });
+      if (what === 'qwen4_guard') {
+        const action = String(body.action || 'status');
+        if (action === 'tick') return json(res, 200, { ok: true, ...(await qwen4GuardTick({ force: true, forceRepair: false })) });
+        if (action === 'repair') return json(res, 200, { ok: true, ...(await qwen4GuardTick({ force: true, forceRepair: true })) });
+        return json(res, 200, { ok: true, ...qwen4GuardStatus() });
+      }
       if (what === 'fallback') {
         const action = String(body.action || 'status');
         if (action === 'tick') return json(res, 200, { ok: true, ...(await renderFallbackTick({ force: true })) });
