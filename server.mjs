@@ -34,7 +34,7 @@ import { igProfile, igNotifications, igInbox, igDmReply, igDmSend, igFollow, igL
 import { startLocalEngine, localEngineStatus } from './lib/localengine.mjs';
 import { localBootstrap, localStatus, probeLocalNodes, localEntries, localCall } from './lib/localnodes.mjs';
 import { startLightningGuard, lightningStatus, lightningTick, setLightningLogin } from './lib/lightning.mjs';
-import { startRenderFallbackGuard, renderFallbackTick, renderFallbackStatus, renderFallbackForceWake, renderFallbackStop } from './lib/renderfallback.mjs';
+import { startRenderFallbackGuard, renderFallbackTick, renderFallbackStatus, renderFallbackForceWake, renderFallbackStop, renderFallbackSimulate } from './lib/renderfallback.mjs';
 
 function mem() {
   const m = process.memoryUsage();
@@ -323,6 +323,7 @@ const server = http.createServer(async (req, res) => {
         if (action === 'tick') return json(res, 200, { ok: true, ...(await renderFallbackTick({ force: true })) });
         if (action === 'force_wake') return json(res, 200, await renderFallbackForceWake(String(body.reason || 'admin-test')));
         if (action === 'stop') return json(res, 200, await renderFallbackStop(String(body.reason || 'manual')));
+        if (action === 'simulate_down') return json(res, 200, renderFallbackSimulate(body.on !== false && body.on !== 0));
         return json(res, 200, { ok: true, ...renderFallbackStatus() });
       }
       if (what === 'llm_probe') return json(res, 200, { results: await llmProbe(), llm: llmStatus() });
