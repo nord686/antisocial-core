@@ -98,22 +98,23 @@ function saveBridgeSystem(system) {
   if (!system) return;
   const prev = readJson(BRIDGE_SNAP_FILE, null);
   if (prev && prev.system === system) return;
-  try { writeJson(BRIDGE_SNAP_FILE, { v: 1, at: new Date().toISOString(), system }); } catch {}
+  try { writeJson(BRIDGE_SNAP_FILE, { v: 1, at: new Date().toISOString(), system }); console.log('[model] snapshot saved', JSON.stringify({ systemChars: system.length })); } catch {}
   // Keep the snapshot in the state repo so a later deploy/restart can prewarm the cache.
   if (Date.now() - lastSnapPushAt > 10 * 60_000) {
     lastSnapPushAt = Date.now();
-    setTimeout(() => { gitState.commitPush('model: bridge system snapshot').catch(() => {}); }, 4000);
+    setTimeout(() => { gitState.commitPush('model: bridge system snapshot').then((r) => console.log('[model] snapshot push', JSON.stringify(r || {}))).catch((e) => console.log('[model] snapshot push error', String((e && e.message) || e).slice(0, 160))); }, 4000);
   }
 }
 
 async function prewarmModelBridge({ attempts = 3 } = {}) {
   const snap = readJson(BRIDGE_SNAP_FILE, null);
-  if (!snap || typeof snap.system !== 'string' || !snap.system) return null;
+  if (!snap || typeof snap.system !== 'string' || !snap.system) { console.log('[model] prewarm skip no-snapshot'); return null; }
+  console.log('[model] prewarm start', JSON.stringify({ systemChars: snap.system.length, at: snap.at || null, attempts }));
   for (let i = 0; i < attempts; i++) {
     if (i) await new Promise((r) => setTimeout(r, 20000));
     const ent = localEntries().find((e) => /qwen4/i.test(`${e.model} ${e.key || ''}`) && localProviderReady(e.provider));
-    if (!ent) continue;
-    if (activeModelCall) return null; // the user is already waiting on Qwen4; never queue ahead
+    if (!ent) { if (i === attempts - 1) console.log('[model] prewarm skip qwen4-not-ready'); continue; }
+    if (activeModelCall) { console.log('[model] prewarm skip busy'); return null; } // the user is already waiting on Qwen4; never queue ahead
     const ac = new AbortController();
     activePrewarm = ac;
     lastPrewarmAt = Date.now();
