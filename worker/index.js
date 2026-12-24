@@ -8,7 +8,7 @@ export default {
     if (url.pathname === '/heartbeat') {
       if (request.method === 'POST') {
         if (request.headers.get('x-sync-key') !== env.SYNC_KEY) return new Response('forbidden', { status: 403 });
-        await env.KV.put('heartbeat', String(Date.now()), { expirationTtl: 7200 });
+        try { await env.KV.put('heartbeat', String(Date.now()), { expirationTtl: 7200 }); } catch {}
         return Response.json({ ok: true });
       }
       if (!isCore) return new Response('forbidden', { status: 403 });
@@ -37,10 +37,13 @@ export default {
       const hb = await env.KV.get('heartbeat');
       const last = await env.KV.get('lastCron');
       const dispatch = await env.KV.get('lastTickDispatch');
+      let lastCron = last ? Number(last) : null;
+      let lastTick = dispatch || null;
+      try { const o = JSON.parse(last || 'null'); if (o && typeof o === 'object') { lastCron = o.at || null; lastTick = o.tick || null; } } catch {}
       return Response.json({
         heartbeat: hb ? Number(hb) : null,
-        lastCron: last ? Number(last) : null,
-        lastTickDispatch: dispatch || null,
+        lastCron,
+        lastTickDispatch: lastTick,
       });
     }
     return new Response('not found', { status: 404 });
@@ -49,7 +52,7 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.CORE_URL) return;
     const now = Date.now();
-    await env.KV.put('lastCron', String(now), { expirationTtl: 86400 * 7 });
+    let tickStatus = null;
     try {
       const r = await fetch(env.CORE_URL + '/tick', {
         method: 'POST',
@@ -57,9 +60,13 @@ export default {
         body: JSON.stringify({ reason: 'cron', force: false }),
         signal: AbortSignal.timeout(28000),
       });
-      await env.KV.put('lastTickDispatch', `${now}:${r.status}`, { expirationTtl: 86400 * 7 });
+      tickStatus = String(r.status);
     } catch (e) {
-      await env.KV.put('lastTickDispatch', `${now}:err:${String(e && e.message || e).slice(0, 160)}`, { expirationTtl: 86400 * 7 });
+      tickStatus = 'err:' + String(e && e.message || e).slice(0, 120);
     }
+    // Best-effort only: a KV write quota error must never stop ticks / keep-alive.
+    try {
+      await env.KV.put('lastCron', JSON.stringify({ at: now, tick: tickStatus }), { expirationTtl: 86400 * 7 });
+    } catch {}
   },
 };
