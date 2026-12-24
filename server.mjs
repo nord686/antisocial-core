@@ -78,7 +78,6 @@ let loginJob = null;
 async function init() {
   try { localBootstrap(); } catch (e) { console.error('local bootstrap error', e.message); }
   try { startLightningGuard(); } catch (e) { console.error('lightning guard init error', e.message); }
-  try { startRenderFallbackGuard(); } catch (e) { console.error('render fallback init error', e.message); }
   try { initSurgeAuth(); } catch (e) { console.error('surge init error', e.message); }
   try { await gitState.ensure(); } catch (e) { console.error('git init error', e.message); }
   try {
@@ -109,6 +108,7 @@ async function init() {
       }
     }
   } catch (e) { console.error('cookie restore error', e.message); }
+  try { startRenderFallbackGuard(); } catch (e) { console.error('render fallback init error', e.message); }
   ready = true;
 }
 
