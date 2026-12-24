@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import v8 from 'node:v8';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, istanbulNow } from './lib/config.mjs';
+import { config, istanbulNow, inBackgroundWindow, backgroundWindowInfo } from './lib/config.mjs';
 import { WS, appendText, readJson, readText } from './lib/fsutil.mjs';
 import { initSurgeAuth, deploySite, verifyLive } from './lib/site.mjs';
 import { gitState } from './lib/git.mjs';
@@ -124,6 +124,7 @@ const server = http.createServer(async (req, res) => {
         service: 'antisocial-core',
         version: '0.3.0',
         testMode: config.testMode,
+        workWindow: backgroundWindowInfo(),
         selfLearn: selfLearnInfo(),
         infra: infraBrief(),
         pools: keypool.brief(),
@@ -147,6 +148,11 @@ const server = http.createServer(async (req, res) => {
       const body = await parseJsonBody(req);
       const force = !!body.force || u.pathname === '/admin/tick' || u.searchParams.get('force') === '1';
       const dryRun = !!body.dryRun;
+      // Automatic (cron/non-forced) ticks run only in the background work window; outside it the
+      // core stays idle and available for the user's own requests. /admin/tick stays manual.
+      if (u.pathname === '/tick' && !force && !inBackgroundWindow()) {
+        return json(res, 200, { ok: true, skipped: 'outside-work-window', workWindow: backgroundWindowInfo() });
+      }
       const routeState = readJson('remote/state.json', null);
       const wantSelfLearn = body.selfLearn === true || (u.pathname === '/tick' && !force && selfLearnDue(routeState));
       if (wantSelfLearn && !isRunning() && !isSelfLearning()) {
@@ -184,6 +190,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         ok: true,
         testMode: config.testMode,
+        workWindow: backgroundWindowInfo(),
         running: isRunning(),
         selfLearn: selfLearnInfo(state),
         deviceOnline: await deviceOnline(),
@@ -673,6 +680,7 @@ server.listen(port, '0.0.0.0', async () => {
   refreshModelCatalog().catch((e) => console.error('catalog init error', e.message));
   runInfraMaintenance({ reason: 'startup' }).catch((e) => console.error('infra init error', e.message));
   setInterval(() => {
+    if (!inBackgroundWindow()) return;
     runInfraMaintenance({ reason: 'timer' }).catch((e) => console.error('infra timer error', e.message));
     refreshModelCatalog().catch(() => {});
     keypool.refreshKeyPools({ maxAgeMs: 5 * 60_000 }).catch((e) => console.error('keypool refresh error', e.message));
@@ -698,6 +706,7 @@ server.listen(port, '0.0.0.0', async () => {
   if (config.testMode && config.selfLearnEnabled) {
     setInterval(async () => {
       try {
+        if (!inBackgroundWindow()) return;
         if (isRunning() || isSelfLearning()) return;
         const state = readJson('remote/state.json', null);
         if (selfLearnDue(state)) await runSelfLearn();
