@@ -589,7 +589,7 @@ const server = http.createServer(async (req, res) => {
         + '\n\nНе превышай лимит и не повторяй один и тот же вызов.';
       const maxTokens = Math.max(64, Math.min(Number(body.max_tokens) || 1024, 4096));
       const temperature = Number.isFinite(Number(body.temperature)) ? Math.max(0, Math.min(1.2, Number(body.temperature))) : 0.3;
-      const r = await generateJson({ system, user: user.slice(0, 60000), maxTokens, temperature, schema, task: 'agent' });
+      const r = await generateJson({ system, user: user.slice(0, 60000), maxTokens, temperature, schema, task: 'agent', pinLocal: 'qwen4' });
       if (!r.ok) return json(res, 502, { ok: false, error: String(r.error || 'llm_failed').slice(0, 300) });
       const d = r.data || {};
       const tcs = Array.isArray(d.tool_calls) ? d.tool_calls : [];
