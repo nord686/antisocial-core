@@ -88,6 +88,7 @@ let activeModelCall = null;
 const BRIDGE_SNAP_FILE = 'remote/model-bridge.json';
 let activePrewarm = null;
 let lastSnapPushAt = 0;
+let lastPrewarmAt = 0;
 
 // Remember the exact bridge system block (instructions + identity + tools) of the last real
 // DSH turn. Qwen4 runs one slot on 4 CPU threads; with the same system prefix its KV cache is
@@ -110,14 +111,16 @@ async function prewarmModelBridge({ attempts = 3 } = {}) {
   if (!snap || typeof snap.system !== 'string' || !snap.system) return null;
   for (let i = 0; i < attempts; i++) {
     if (i) await new Promise((r) => setTimeout(r, 20000));
-    if (!localProviderReady('local1')) continue;
+    const ent = localEntries().find((e) => /qwen4/i.test(`${e.model} ${e.key || ''}`) && localProviderReady(e.provider));
+    if (!ent) continue;
     if (activeModelCall) return null; // the user is already waiting on Qwen4; never queue ahead
     const ac = new AbortController();
     activePrewarm = ac;
+    lastPrewarmAt = Date.now();
     const t0 = Date.now();
     let r;
     try {
-      r = await localCall('local1', 'qwen4-35b-a3b', snap.system, 'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n(прогрев кэша)', { maxTokens: 24, temperature: 0, signal: ac.signal });
+      r = await localCall(ent.provider, ent.model, snap.system, 'ЗАПРОС ПОЛЬЗОВАТЕЛЯ:\n(прогрев кэша)', { maxTokens: 24, temperature: 0, signal: ac.signal });
     } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
     finally { if (activePrewarm === ac) activePrewarm = null; }
     console.log('[model] prewarm', JSON.stringify({ ok: !!(r && r.ok), ms: Date.now() - t0, systemChars: snap.system.length, error: r && !r.ok ? String(r.error || '').slice(0, 120) : undefined }));
@@ -877,7 +880,14 @@ server.listen(port, '0.0.0.0', async () => {
   refreshModelCatalog().catch((e) => console.error('catalog init error', e.message));
   runInfraMaintenance({ reason: 'startup' }).catch((e) => console.error('infra init error', e.message));
   setInterval(() => {
-    if (!inBackgroundWindow()) return;
+    if (!inBackgroundWindow()) {
+      // Day: background work is off, so keep Qwen4's KV cache holding the DSH bridge system
+      // (cheap once warm: only the ~10-token prewarm user is prefilled). Never while the user waits.
+      if (!activeModelCall && !activePrewarm && Date.now() - lastPrewarmAt > 10 * 60_000) {
+        prewarmModelBridge({ attempts: 1 }).catch(() => {});
+      }
+      return;
+    }
     runInfraMaintenance({ reason: 'timer' }).catch((e) => console.error('infra timer error', e.message));
     refreshModelCatalog().catch(() => {});
     keypool.refreshKeyPools({ maxAgeMs: 5 * 60_000 }).catch((e) => console.error('keypool refresh error', e.message));
