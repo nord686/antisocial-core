@@ -723,18 +723,28 @@ const server = http.createServer(async (req, res) => {
       if (activeModelCall) { try { activeModelCall.abort(); } catch {} }
       const ac = new AbortController();
       activeModelCall = ac;
+      // Stream chunked whitespace keepalives while Qwen4 works: proxies and mobile
+      // networks drop silent connections around 30 s, and a 1-2 minute prefill is
+      // normal. Leading whitespace is valid JSON, so the adapter's r.json() still parses.
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'transfer-encoding': 'chunked', 'cache-control': 'no-cache' });
+      res.flushHeaders?.();
+      const keep = setInterval(() => { try { res.write(' '.repeat(1024) + '\n'); } catch {} }, 4000);
       const onResClose = () => { if (!res.writableEnded) { try { ac.abort(); } catch {} } };
       res.on('close', onResClose);
       let r;
       try {
         r = await generateJson({ system, user, maxTokens, temperature, schema, task: 'agent', pinLocal: 'qwen4', signal: ac.signal });
+      } catch (e) {
+        r = { ok: false, error: String((e && e.message) || e) };
       } finally {
+        clearInterval(keep);
         res.off('close', onResClose);
         if (activeModelCall === ac) activeModelCall = null;
       }
+      const finish = (obj) => { try { res.end(JSON.stringify(obj)); } catch {} };
       if (!r.ok) {
         console.log('[model] failed', JSON.stringify({ ...bridge.stats, ms: Date.now() - t0, error: String(r.error || '').slice(0, 160) }));
-        return json(res, 502, { ok: false, error: String(r.error || 'llm_failed').slice(0, 300) });
+        return finish({ ok: false, error: String(r.error || 'llm_failed').slice(0, 300) });
       }
       const d = r.data || {};
       const tcs = Array.isArray(d.tool_calls) ? d.tool_calls : [];
@@ -747,7 +757,7 @@ const server = http.createServer(async (req, res) => {
       const content = String(d.content || '');
       const usage = r.usage || {};
       console.log('[model] ok', JSON.stringify({ ...bridge.stats, ms: Date.now() - t0, provider: r.provider || null, model: r.model || null, tools: toolCalls.length, content: content.length }));
-      return json(res, 200, {
+      return finish({
         ok: true, id: 'chatcmpl-' + Date.now().toString(36), object: 'chat.completion', created: Math.floor(Date.now() / 1000),
         model: body.model || 'antisocial-core', provider: r.provider || null, upstreamModel: r.model || null,
         choices: [{ index: 0, message: { role: 'assistant', content: content || (toolCalls.length ? null : ''), ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls.length ? 'tool_calls' : 'stop' }],
