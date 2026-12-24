@@ -199,7 +199,7 @@ function buildModelBridge(body) {
     toolLines.length ? 'ИНСТРУМЕНТЫ (звёздочка = обязательный параметр):\n' + toolLines.join('\n') : '',
     'Формат ответа: строго один JSON-объект без Markdown: {"content":"<текст пользователю>","tool_calls":[{"name":"<инструмент>","arguments_json":"{...}"}]}. Если инструменты не нужны — tool_calls: []. Не повторяй один и тот же вызов.',
   ].filter(Boolean).join('\n\n');
-  return { system, user: transcript, stats: { sysRaw: sysRaw.length, sysMsgs: sysMsgs.length, msgs: msgs.length, toolsTotal: rawTools.length, toolsPicked: toolLines.length, toolsChars: toolChars, systemChars: system.length, userChars: transcript.length } };
+  return { system, user: transcript, stats: { sysRaw: sysRaw.length, sysMsgs: sysMsgs.length, idAt, exChars: ex.length, msgs: msgs.length, toolsTotal: rawTools.length, toolsPicked: toolLines.length, toolsChars: toolChars, systemChars: system.length, userChars: transcript.length } };
 }
 
 function authorized(req) {
